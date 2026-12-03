@@ -1,0 +1,89 @@
+{
+  "skills": {
+    "ai-agentic-workflow": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "0c90e3b034b42a97b8ba1df9796b9c128a2aa811e019dfe8f88913a889e33ce6",
+      "skillPath": "skills/ai/agentic-workflow/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "ai-code-review": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "09dd08555a35a3a2b00ecc1016281f2563fce32759b5b1714c610bd0ae761bc6",
+      "skillPath": "skills/ai/code-review/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "ai-create-skill": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "a331ca4e7fe3b9b7b92ab0489e5fa610eea76a552e91ac3ca4f50c228088c789",
+      "skillPath": "skills/ai/create-skill/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-commonmark": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "6ac483553ac0b4153f8a704ada3cacb1be2964a9b9412a3958df2651213b69fc",
+      "skillPath": "skills/common/commonmark/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-conventional-commits": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "835d6f2d2c8c2ee3bc1ef2e74dcfd7ab1f4c7baf8fe1ca567174e58aa67350af",
+      "skillPath": "skills/common/conventional-commits/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-domain-driven-design": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "781ad633c4a7550f6ae95e9d0974346b92b52e6eb29626c956e48653e4204984",
+      "skillPath": "skills/common/ddd/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-hexagonal-architecture": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "c0c699f765a1fe5dafe50fd162829344ee9506e99d5ade8ffae722442ab4da42",
+      "skillPath": "skills/common/hexagonal-architecture/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-naming-conventions": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "ca052bee9253fb76af542081569d10068f67de22f996b6fb9543e66abbcc7916",
+      "skillPath": "skills/common/naming-conventions/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "common-test-driven-development": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "d78b88553ddd405a7d69d2439595ea9ab2aedaa71da0fb49fc91747238e9ed47",
+      "skillPath": "skills/common/test-driven-development/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "nodejs-version-setup": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "1877f4cf0f227412669cfa015312d958137a21b79da6f417fd9291a6390305dc",
+      "skillPath": "skills/nodejs/version-setup/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "operations-deployment-checklist": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "ca43cc00265d0ec08f5e7892e32d4668b9dbdf6bdfbfd7559627b8d9f6ae0477",
+      "skillPath": "skills/operations/deployment-checklist/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    },
+    "security-defensive-programming": {
+      "commit": "3f2824034cd5a86eb69c8dd7446de90caeaf7684",
+      "computedHash": "dfde4da3fea7d6497d492ce781792385fddeec3e1bf95e8c1a89af218f844241",
+      "skillPath": "skills/security/defensive-programming/SKILL.md",
+      "source": "xip-online-applications/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
