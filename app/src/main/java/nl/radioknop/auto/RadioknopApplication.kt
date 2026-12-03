@@ -11,6 +11,7 @@ import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
 import nl.radioknop.auto.domain.StationCatalogParser
 import nl.radioknop.auto.domain.StationSearchEngine
+import nl.radioknop.auto.ui.MediaControllerPlaybackGateway
 
 private val Context.recentStationsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "radioknop_recent"
@@ -31,6 +32,7 @@ class AppContainer(context: Context) {
         parser = catalogParser
     )
     val recentStationsStore = RecentStationsStore(appContext.recentStationsDataStore)
+    val playbackGateway = MediaControllerPlaybackGateway(appContext)
 }
 
 class RadioknopApplication : Application() {
