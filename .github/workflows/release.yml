@@ -1,0 +1,218 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.version_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version tag '$TAG'. Expected format like v1.0.0." >&2
+            exit 1
+          fi
+
+          VERSION_NAME="${TAG#v}"
+          BASE_SEMVER="${VERSION_NAME%%[-+]*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_SEMVER"
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          if [ "$VERSION_CODE" -lt 1 ]; then
+            VERSION_CODE="$RUN_NUMBER"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Amazon Corretto JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: "21"
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests & Android Lint gate
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          ./gradlew testDebugUnitTest lintDebug \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$VERSION_CODE" \
+            --stacktrace
+
+      - name: Prepare signing keystore (if configured)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing secrets not configured; publishing installable debug APK instead of signed release APK/AAB."
+          fi
+
+      - name: Build signed Release APK & Play Store AAB
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          SIGNING_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease bundleRelease \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$VERSION_CODE" \
+            --stacktrace
+
+      - name: Build Debug APK fallback (when signing secrets are not set)
+        if: steps.signing.outputs.signed != 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          ./gradlew assembleDebug \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$VERSION_CODE" \
+            --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Stage release artifacts & SHA-256 checksums
+        id: stage
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          DIST_DIR="$RUNNER_TEMP/dist"
+          mkdir -p "$DIST_DIR"
+
+          if [ "$IS_SIGNED" = "true" ]; then
+            APK_NAME="radioknop-${VERSION_NAME}.apk"
+            AAB_NAME="radioknop-${VERSION_NAME}.aab"
+            cp app/build/outputs/apk/release/app-release.apk "$DIST_DIR/$APK_NAME"
+            cp app/build/outputs/bundle/release/app-release.aab "$DIST_DIR/$AAB_NAME"
+          else
+            APK_NAME="radioknop-${VERSION_NAME}-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "$DIST_DIR/$APK_NAME"
+          fi
+
+          (
+            cd "$DIST_DIR"
+            sha256sum * > SHA256SUMS.txt
+          )
+
+          {
+            echo "dist_dir=$DIST_DIR"
+            echo "apk_name=$APK_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: RADIOKNOP ${{ steps.version.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || contains(steps.version.outputs.tag, '-') }}
+          generate_release_notes: true
+          files: ${{ steps.stage.outputs.dist_dir }}/*
+
+      - name: Publish APK to S3 bucket (optional)
+        env:
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          S3_REGION: ${{ secrets.S3_REGION }}
+          S3_PREFIX: ${{ secrets.S3_PREFIX }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DIST_DIR: ${{ steps.stage.outputs.dist_dir }}
+          APK_NAME: ${{ steps.stage.outputs.apk_name }}
+        run: |
+          if [ -z "$S3_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "S3 secrets not configured; skipping S3 upload."
+            exit 0
+          fi
+
+          export AWS_DEFAULT_REGION="${S3_REGION:-eu-west-1}"
+          PREFIX="${S3_PREFIX#/}"
+          if [ -n "$PREFIX" ] && [[ "$PREFIX" != */ ]]; then
+            PREFIX="${PREFIX}/"
+          fi
+
+          ENDPOINT_ARGS=()
+          if [ -n "$S3_ENDPOINT" ]; then
+            ENDPOINT_ARGS=(--endpoint-url "$S3_ENDPOINT")
+          fi
+
+          VERSION_DEST="s3://${S3_BUCKET}/${PREFIX}releases/${TAG}/"
+          LATEST_DEST="s3://${S3_BUCKET}/${PREFIX}latest/"
+
+          aws s3 cp "${DIST_DIR}/${APK_NAME}" "${VERSION_DEST}${APK_NAME}" \
+            --content-type "application/vnd.android.package-archive" \
+            "${ENDPOINT_ARGS[@]}"
+          aws s3 cp "${DIST_DIR}/SHA256SUMS.txt" "${VERSION_DEST}SHA256SUMS.txt" \
+            --content-type "text/plain; charset=utf-8" \
+            "${ENDPOINT_ARGS[@]}"
+          aws s3 cp "${DIST_DIR}/${APK_NAME}" "${LATEST_DEST}radioknop-latest.apk" \
+            --content-type "application/vnd.android.package-archive" \
+            "${ENDPOINT_ARGS[@]}"
+          aws s3 cp "${DIST_DIR}/SHA256SUMS.txt" "${LATEST_DEST}SHA256SUMS.txt" \
+            --content-type "text/plain; charset=utf-8" \
+            "${ENDPOINT_ARGS[@]}"

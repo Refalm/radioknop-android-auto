@@ -69,6 +69,7 @@
 ### Task 1: Android Gradle Scaffold, Manifest, Auto Metadata & Localization
 
 **Files:**
+
 - Create: `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties`, `gradlew`
 - Create: `app/build.gradle.kts`, `app/proguard-rules.pro`
 - Create: `app/src/main/AndroidManifest.xml`
@@ -80,6 +81,7 @@
 - Test: `app/src/test/java/nl/radioknop/auto/BuildConfigSmokeTest.kt`
 
 **Interfaces:**
+
 - Produces: Gradle Android module `:app` with `applicationId = "nl.radioknop.auto"`, `minSdk = 26`, `compileSdk = 35`, `targetSdk = 35`, `BuildConfig.VERSION_NAME`, localized string resources (`app_name`, `tab_recent`, `tab_genres`, `search_hint`, `search_action`, `no_recent_stations`, `no_search_results`, `error_network_title`, `error_stream_failed`, `retry_action`, `action_play`, `action_stop`, `action_previous`, `action_next`, `status_connecting`, `status_playing`, `status_stopped`, `show_all_recent`, `show_less_recent`, `station_count`), and static vector drawables.
 
 - **Prerequisite for running Gradle commands:** Amazon Corretto JDK (17 or 21) and Android SDK (`ANDROID_HOME` with Platform 35 and Build-Tools 35) installed locally (see Bazzite setup).
@@ -129,6 +131,7 @@ git commit -m "build: scaffold Android Auto project, manifest, resources, and pr
 ### Task 2: Domain Models, `api.php` Parser, Search Engine & Recent History
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/domain/Station.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/domain/StationCatalogParser.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/domain/StationSearchEngine.kt`
@@ -138,6 +141,7 @@ git commit -m "build: scaffold Android Auto project, manifest, resources, and pr
 - Test: `app/src/test/java/nl/radioknop/auto/domain/RecentHistoryTest.kt`
 
 **Interfaces:**
+
 - Produces:
   - `data class Station(val id: String, val name: String, val description: String, val streamUrl: String, val website: String, val genreId: String)`
   - `data class Genre(val id: String, val displayName: String, val stations: List<Station>)`
@@ -193,6 +197,7 @@ git commit -m "feat(domain): add catalog parser, search engine, and recent histo
 ### Task 3: Atomic Disk Cache, HTTPS API Client & Stale-While-Revalidate Repository
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/data/CatalogCacheStore.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/data/RadioknopApiClient.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/data/StationRepository.kt`
@@ -200,6 +205,7 @@ git commit -m "feat(domain): add catalog parser, search engine, and recent histo
 - Test: `app/src/test/java/nl/radioknop/auto/data/StationRepositoryTest.kt`
 
 **Interfaces:**
+
 - Consumes: `StationCatalog`, `StationCatalogParser` from Task 2.
 - Produces:
   - `data class CachedCatalogPayload(val rawJson: String, val savedAtMillis: Long)`
@@ -250,10 +256,12 @@ git commit -m "feat(data): add atomic 24h cache, HTTPS API client, and stale-whi
 ### Task 4: Persistent Recent Stations & Resumption Snapshot Store
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/data/RecentStationsStore.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/data/RecentStationsStoreTest.kt`
 
 **Interfaces:**
+
 - Consumes: `Station`, `PlaybackContext`, `RecentHistory` from Task 2.
 - Produces:
   - `data class RecentStationsState(val recentStations: List<Station> = emptyList(), val lastContext: PlaybackContext = PlaybackContext.Recent) { val lastPlayed: Station? get() = recentStations.firstOrNull() }`
@@ -293,6 +301,7 @@ git commit -m "feat(data): persist recent station snapshots and playback context
 ### Task 5: Static Artwork ContentProvider & Android Auto Browse Tree
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/playback/ArtworkContentProvider.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/playback/BrowseTreeBuilder.kt`
 - Modify: `app/src/main/AndroidManifest.xml` (register `ArtworkContentProvider` with `android:authorities="${applicationId}.artwork"` and `android:exported="true"`)
@@ -300,6 +309,7 @@ git commit -m "feat(data): persist recent station snapshots and playback context
 - Test: `app/src/test/java/nl/radioknop/auto/playback/ArtworkContentProviderTest.kt`
 
 **Interfaces:**
+
 - Consumes: `Station`, `Genre`, `StationCatalog` from Task 2.
 - Produces:
   - `class ArtworkContentProvider : ContentProvider` with companion helper `fun uriForIcon(authority: String, iconKey: String): Uri` supporting keys `"logo"`, `"tab_recent"`, `"tab_genres"`, `"genre_radio"`.
@@ -343,6 +353,7 @@ git commit -m "feat(playback): add static artwork ContentProvider and Android Au
 ### Task 6: Live Radio Player & Media3 `MediaLibraryService`
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/playback/LiveRadioPlayer.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/playback/RadioknopMediaLibraryService.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/RadioknopApplication.kt`
@@ -351,6 +362,7 @@ git commit -m "feat(playback): add static artwork ContentProvider and Android Au
 - Test: `app/src/test/java/nl/radioknop/auto/playback/RadioknopMediaLibraryCallbackTest.kt`
 
 **Interfaces:**
+
 - Consumes: `StationCatalog`, `StationSearchEngine`, `RecentHistory` (Task 2), `StationRepository` (Task 3), `RecentStationsStore` (Task 4), `BrowseTreeBuilder`, `BrowseIds` (Task 5).
 - Produces:
   - `object LiveRadioPlayerFactory { fun createLoadControl(): DefaultLoadControl; fun createExoPlayer(context: Context): ExoPlayer }`
@@ -400,6 +412,7 @@ git commit -m "feat(playback): add Media3 MediaLibraryService, fast live player,
 ### Task 7: Phone UI State (`MainViewModel`) & Calm Material 3 Compose Interface
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/ui/theme/Theme.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/ui/MainViewModel.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/ui/RadioAppScreen.kt`
@@ -408,6 +421,7 @@ git commit -m "feat(playback): add Media3 MediaLibraryService, fast live player,
 - Test: `app/src/test/java/nl/radioknop/auto/ui/MainViewModelTest.kt`
 
 **Interfaces:**
+
 - Consumes: `Station`, `Genre`, `PlaybackContext`, `StationSearchEngine` (Task 2), `StationRepository`, `CatalogState` (Task 3), `RecentStationsStore` (Task 4), `RadioknopMediaLibraryService` (Task 6).
 - Produces:
   - `interface PlaybackGateway { val playbackState: StateFlow<PlaybackUiState>; fun playStation(station: Station, context: PlaybackContext); fun togglePlayStop(); fun stop(); fun skipNext(); fun skipPrevious() }`
@@ -456,10 +470,12 @@ git commit -m "feat(ui): add calm Material 3 phone UI and MediaController ViewMo
 ### Task 8: ProGuard Rules, Documentation, Android Lint & Full Build Verification
 
 **Files:**
+
 - Modify: `app/proguard-rules.pro`
 - Modify: `README.md`
 
 **Interfaces:**
+
 - Consumes: All modules from Tasks 1–7.
 - Produces: Release-safe R8/ProGuard rules, complete `README.md` (Bazzite Corretto JDK + Android SDK setup, `./gradlew` build/test commands, Android Auto Desktop Head Unit testing steps, Google Play Internal Test Track & Play Store release checklist), and verified passing test + lint + APK build.
 

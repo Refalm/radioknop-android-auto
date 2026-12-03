@@ -75,3 +75,36 @@ De officiële, snelle en rustige Android- en Android Auto-applicatie voor [RADIO
 
 - **Fase 1 (testen met vrienden):** Gebruik bij voorkeur de **Google Play Interne Testtrack** (via `.aab`). Vrienden kunnen de app dan direct in Android Auto gebruiken zonder *Onbekende bronnen* te hoeven inschakelen. Bij handmatige APK-installatie moet *Onbekende bronnen* in Android Auto-ontwikkelaarsinstellingen aan staan.
 - **Fase 2 (Google Play Store):** De app voldoet standaard aan de Android Auto *Car App Quality Guidelines*: alleen audio, geen animaties in de auto (`SA-1`), geen tekstadvertenties (`AD-1`), geen inlogmuur, spraakbesturing (`VC-1`), *Playback Resumption*, stuurknoppen en statische `content://`-artwork.
+
+## GitHub Actions (CI & Release)
+
+- **CI (`.github/workflows/ci.yml`):** Draait op elke push en pull request met Amazon Corretto 21: Markdown-/documentatielint (`markdownlint-cli2`), unit-tests (`testDebugUnitTest`), Android Lint (`lintDebug`) en zowel debug- als R8-releasebuilds (`assembleDebug assembleRelease`). De debug-APK wordt 14 dagen bewaard als workflow-artifact.
+- **Release (`.github/workflows/release.yml`):** Draait bij elke SemVer-tag (bijv. `git tag v1.0.0 && git push origin v1.0.0`) of handmatig via *Actions → Release → Run workflow*. Publiceert automatisch een GitHub Release met APK, Google Play AAB (indien ondertekend) en `SHA256SUMS.txt`, en uploadt optioneel naar een S3-bucket.
+
+### Optionele GitHub Secrets voor ondertekenen en S3
+
+1. **Release-ondertekening (voor ondertekende APK & Play Store AAB):**
+   Maak eenmalig een upload-keystore aan (bewaar die veilig buiten git!):
+
+   ```zsh
+   keytool -genkeypair -v \
+     -keystore radioknop-release.keystore \
+     -alias radioknop \
+     -keyalg RSA -keysize 4096 -validity 10000
+   base64 -w 0 radioknop-release.keystore
+   ```
+
+   Zet daarna in **Settings → Secrets and variables → Actions**:
+   - `KEYSTORE_BASE64`: de base64-uitvoer van je keystore
+   - `KEYSTORE_PASSWORD`: wachtwoord van de keystore
+   - `KEY_ALIAS`: key-alias (bijv. `radioknop`)
+   - `KEY_PASSWORD`: wachtwoord van de key
+
+   *(Zijn deze secrets nog niet ingesteld, dan publiceert de release-workflow automatisch een installeerbare debug-APK zodat vrienden direct kunnen testen.)*
+
+2. **Optionele S3-publicatie (AWS S3 of S3-compatible zoals R2 / MinIO / Scaleway):**
+   - `S3_BUCKET`: naam van de bucket
+   - `S3_ACCESS_KEY_ID` en `S3_SECRET_ACCESS_KEY`: upload-credentials
+   - `S3_REGION` *(optioneel, standaard `eu-west-1`)*
+   - `S3_ENDPOINT` *(optioneel, alleen nodig voor S3-compatible providers)*
+   - `S3_PREFIX` *(optioneel pad-voorvoegsel in de bucket, bijv. `android-auto/`)*

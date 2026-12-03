@@ -1,13 +1,16 @@
 package nl.radioknop.auto
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuildConfigSmokeTest {
     @Test
-    fun applicationIdMatchesOfficialNamespace() {
+    fun applicationIdMatchesOfficialNamespaceAndHasValidVersion() {
         assertTrue(BuildConfig.APPLICATION_ID.startsWith("nl.radioknop.auto"))
-        assertEquals("1.0.0", BuildConfig.VERSION_NAME)
+        assertTrue(
+            "Expected SemVer versionName, got ${BuildConfig.VERSION_NAME}",
+            BuildConfig.VERSION_NAME.matches(Regex("^\\d+\\.\\d+\\.\\d+([-.+].+)?$"))
+        )
+        assertTrue(BuildConfig.VERSION_CODE >= 1)
     }
 }
