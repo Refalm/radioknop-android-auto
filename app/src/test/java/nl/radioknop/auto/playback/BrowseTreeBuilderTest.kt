@@ -1,0 +1,101 @@
+package nl.radioknop.auto.playback
+
+import androidx.media3.session.MediaConstants
+import nl.radioknop.auto.domain.Genre
+import nl.radioknop.auto.domain.Station
+import nl.radioknop.auto.domain.StationCatalog
+import nl.radioknop.auto.domain.stationIdFromUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BrowseTreeBuilderTest {
+
+    private val builder = BrowseTreeBuilder(
+        artworkAuthority = "nl.radioknop.auto.artwork",
+        recentTabTitle = "Recent",
+        genresTabTitle = "Genres"
+    )
+
+    private val station = Station(
+        id = stationIdFromUrl("https://stream.example.nl/radio1"),
+        name = "NPO Radio 1",
+        description = "Nieuws en sport.",
+        streamUrl = "https://stream.example.nl/radio1",
+        website = "https://nporadio1.nl",
+        genreId = "nieuws"
+    )
+
+    private val genre = Genre(
+        id = "nieuws",
+        displayName = "Nieuws",
+        stations = listOf(station)
+    )
+
+    private val catalog = StationCatalog(
+        genres = listOf(genre),
+        uniqueStations = listOf(station),
+        stationsById = mapOf(station.id to station)
+    )
+
+    @Test
+    fun rootChildrenShowsRecentFirstWhenHistoryExistsAndGenresFirstWhenEmpty() {
+        val withRecent = builder.buildRootChildren(hasRecent = true)
+        assertEquals(listOf(BrowseIds.TAB_RECENT, BrowseIds.TAB_GENRES), withRecent.map { it.mediaId })
+
+        val withoutRecent = builder.buildRootChildren(hasRecent = false)
+        assertEquals(listOf(BrowseIds.TAB_GENRES), withoutRecent.map { it.mediaId })
+    }
+
+    @Test
+    fun setsListContentStyleHintsAndContentProviderArtworkUris() {
+        val hints = builder.buildRootHintsExtras()
+        assertTrue(hints.getBoolean(BrowseTreeBuilder.EXTRA_CONTENT_STYLE_SUPPORTED))
+        assertEquals(
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
+            hints.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE)
+        )
+        assertEquals(
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
+            hints.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE)
+        )
+        assertTrue(hints.getBoolean(BrowseTreeBuilder.EXTRA_SEARCH_SUPPORTED))
+
+        val allItems = builder.buildRootChildren(hasRecent = true) +
+            builder.buildGenreListChildren(catalog) +
+            builder.buildGenreStationChildren(genre)
+        assertTrue(allItems.all { item ->
+            item.mediaMetadata.artworkUri.toString().startsWith("content://nl.radioknop.auto.artwork/")
+        })
+    }
+
+    @Test
+    fun playableStationItemSetsPlayableTrueBrowsableFalseAndStreamUri() {
+        val item = builder.buildPlayableStationItem(station, contextGenreId = "nieuws")
+
+        assertEquals(BrowseIds.stationId(station.id), item.mediaId)
+        assertEquals(true, item.mediaMetadata.isPlayable)
+        assertEquals(false, item.mediaMetadata.isBrowsable)
+        assertEquals("NPO Radio 1", item.mediaMetadata.title)
+        assertEquals("Nieuws en sport.", item.mediaMetadata.subtitle)
+        assertEquals("https://stream.example.nl/radio1", item.requestMetadata.mediaUri.toString())
+        assertEquals("nieuws", item.mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_CONTEXT_GENRE_ID))
+    }
+
+    @Test
+    fun genreChildrenSetBrowsableTruePlayableFalse() {
+        val items = builder.buildGenreListChildren(catalog)
+        assertEquals(1, items.size)
+        val item = items.first()
+        assertEquals("genre:nieuws", item.mediaId)
+        assertEquals("Nieuws", item.mediaMetadata.title)
+        assertTrue(item.mediaMetadata.isBrowsable == true)
+        assertFalse(item.mediaMetadata.isPlayable == true)
+    }
+}
