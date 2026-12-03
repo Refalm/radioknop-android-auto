@@ -1,5 +1,8 @@
 package nl.radioknop.auto.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import nl.radioknop.auto.domain.StationCatalogParser
 import org.junit.Assert.assertEquals
@@ -137,6 +140,26 @@ class StationRepositoryTest {
         fail = false
         val result = repo.refresh()
         assertTrue(result.isSuccess)
+        val ready = repo.state.value as CatalogState.Ready
+        assertEquals("Fresh Rock", ready.catalog.uniqueStations.first().name)
+    }
+
+    @Test
+    fun concurrentLoadInitialCallsFetchApiOnlyOnce() = runTest {
+        val cacheDir = tempFolder.newFolder("concurrent_repo")
+        val cacheStore = CatalogCacheStore(cacheDir)
+        val api = FakeApi {
+            delay(50)
+            freshJson
+        }
+        val repo = StationRepository(api, cacheStore, StationCatalogParser())
+
+        listOf(
+            async { repo.loadInitial() },
+            async { repo.loadInitial() }
+        ).awaitAll()
+
+        assertEquals(1, api.callCount)
         val ready = repo.state.value as CatalogState.Ready
         assertEquals("Fresh Rock", ready.catalog.uniqueStations.first().name)
     }

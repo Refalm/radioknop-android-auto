@@ -55,4 +55,25 @@ class RecentHistoryTest {
 
         assertNull(RecentHistory.adjacentStation(s1.id, PlaybackContext.Recent, listOf(s1), catalog, +1))
     }
+
+    @Test
+    fun recentSkipSessionStepsThroughAllStationsWithoutPingPonging() {
+        val s1 = station(1)
+        val s2 = station(2)
+        val s3 = station(3)
+        val initialOrder = listOf(s1, s2, s3)
+
+        val stepper = RecentSkipStepper()
+        val first = stepper.step(currentStationId = s1.id, liveRecent = initialOrder, offset = +1)
+        assertEquals(s2, first)
+
+        // Even after Recent reorders to [s2, s1, s3], stepping Next again must reach s3, NOT ping-pong back to s1!
+        val reordered = RecentHistory.recordPlay(initialOrder, s2)
+        val second = stepper.step(currentStationId = s2.id, liveRecent = reordered, offset = +1)
+        assertEquals(s3, second)
+
+        val reordered2 = RecentHistory.recordPlay(reordered, s3)
+        val third = stepper.step(currentStationId = s3.id, liveRecent = reordered2, offset = +1)
+        assertEquals(s1, third)
+    }
 }

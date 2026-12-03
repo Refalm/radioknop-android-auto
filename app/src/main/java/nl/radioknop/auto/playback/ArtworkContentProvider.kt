@@ -32,8 +32,10 @@ class ArtworkContentProvider : ContentProvider() {
 
         val artworkDir = File(ctx.cacheDir, "artwork").apply { mkdirs() }
         val pngFile = File(artworkDir, "$key.png")
-        if (!pngFile.exists() || pngFile.length() == 0L) {
-            renderDrawableToPng(ctx, resId, pngFile)
+        synchronized(renderLock) {
+            if (!pngFile.exists() || pngFile.length() == 0L) {
+                renderDrawableToPng(ctx, resId, pngFile)
+            }
         }
         return ParcelFileDescriptor.open(pngFile, ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -53,7 +55,7 @@ class ArtworkContentProvider : ContentProvider() {
         drawable.setBounds(0, 0, ICON_SIZE_PX, ICON_SIZE_PX)
         drawable.draw(canvas)
 
-        val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.${Thread.currentThread().id}.tmp")
         try {
             FileOutputStream(tempFile).use { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
@@ -97,6 +99,7 @@ class ArtworkContentProvider : ContentProvider() {
         const val KEY_GENRE_RADIO = "genre_radio"
 
         private const val ICON_SIZE_PX = 256
+        private val renderLock = Any()
 
         private val ICON_ALLOWLIST: Map<String, Int> = mapOf(
             KEY_LOGO to R.drawable.ic_radioknop_logo,

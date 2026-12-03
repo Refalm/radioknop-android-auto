@@ -234,4 +234,57 @@ class RadioknopMediaLibraryCallbackTest {
         val recentState = runBlocking { recentStore.currentState() }
         assertEquals("Arrow Classic Rock", recentState.lastPlayed?.name)
     }
+
+    @Test
+    fun emptyVoiceSearchQueryResumesLastPlayedOrFirstStation() {
+        val (callback, session, recentStore) = createFixture()
+        val arrow = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Rock hits.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "",
+            genreId = "rock"
+        )
+        runBlocking { recentStore.recordPlayed(arrow, PlaybackContext.Recent) }
+
+        val blankVoiceItem = MediaItem.Builder()
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("").build())
+            .build()
+
+        val resolved = callback.onSetMediaItems(
+            session,
+            testBrowser(),
+            mutableListOf(blankVoiceItem),
+            0,
+            0L
+        ).get()
+
+        assertEquals(1, resolved.mediaItems.size)
+        assertEquals("Arrow Classic Rock", resolved.mediaItems.first().mediaMetadata.title)
+    }
+
+    @Test
+    fun unmatchedVoiceSearchFailsFutureInsteadOfClearingActivePlayback() {
+        val (callback, session, _) = createFixture()
+        val unknownVoiceItem = MediaItem.Builder()
+            .setRequestMetadata(
+                MediaItem.RequestMetadata.Builder().setSearchQuery("completely-unknown-xyz").build()
+            )
+            .build()
+
+        val future = callback.onSetMediaItems(
+            session,
+            testBrowser(),
+            mutableListOf(unknownVoiceItem),
+            0,
+            0L
+        )
+        try {
+            future.get()
+            org.junit.Assert.fail("Expected failed future for unmatched voice query so active playback is not cleared")
+        } catch (_: java.util.concurrent.ExecutionException) {
+            // expected
+        }
+    }
 }

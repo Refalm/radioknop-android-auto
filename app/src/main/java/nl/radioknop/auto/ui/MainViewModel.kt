@@ -72,6 +72,7 @@ class MainViewModel(
 
     private var hasAttemptedColdStartResume = false
     private var userStoppedManually = false
+    private var lastPlaybackContext: PlaybackContext = PlaybackContext.Recent
 
     init {
         viewModelScope.launch {
@@ -86,6 +87,7 @@ class MainViewModel(
             ) { catalogState, recentState, playback ->
                 Triple(catalogState, recentState, playback)
             }.collect { (catalogState, recentState, playback) ->
+                lastPlaybackContext = recentState.lastContext
                 val catalog = (catalogState as? CatalogState.Ready)?.catalog ?: StationCatalog.EMPTY
                 _uiState.update { current ->
                     val results = if (current.isSearchOpen && current.searchQuery.isNotBlank()) {
@@ -133,7 +135,7 @@ class MainViewModel(
                 if (!playbackGateway.playbackState.value.isPlaying &&
                     !playbackGateway.playbackState.value.isConnecting
                 ) {
-                    playbackGateway.playStation(station, PlaybackContext.Recent)
+                    playbackGateway.playStation(station, lastPlaybackContext)
                 }
             }
         }

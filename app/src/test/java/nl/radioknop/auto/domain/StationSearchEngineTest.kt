@@ -83,4 +83,10 @@ class StationSearchEngineTest {
         val unknown = engine.resolveVoiceQuery(sampleCatalog, "nonexistent")
         assertNull(unknown)
     }
+
+    @Test
+    fun resolveVoiceQueryHandlesSpeelNpoRadio1WithoutStrippingRadioPrematurely() {
+        val result = engine.resolveVoiceQuery(sampleCatalog, "Speel NPO Radio 1 op RADIOKNOP")
+        assertEquals("NPO Radio 1", result?.name)
+    }
 }

@@ -149,4 +149,21 @@ class StationCatalogParserTest {
         assertTrue(urls.contains("http://icecast.example.nl/live.mp3"))
         assertTrue(urls.contains("https://icecast.example.nl/secure.mp3"))
     }
+
+    @Test
+    fun deduplicatesDuplicateUrlsWithinSameGenre() {
+        val json = """
+            {
+              "rock": [
+                {"name": "Arrow Rock", "description": "First", "url": "https://Stream.Example.nl/arrow/", "website": ""},
+                {"name": "Arrow Rock Dup", "description": "Second", "url": "https://stream.example.nl/arrow", "website": ""}
+              ]
+            }
+        """.trimIndent()
+
+        val catalog = parser.parse(json)
+
+        assertEquals(1, catalog.genres.first().stations.size)
+        assertEquals("Arrow Rock", catalog.genres.first().stations.first().name)
+    }
 }

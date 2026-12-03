@@ -14,8 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LiveRadioPlayerTest {
@@ -27,6 +29,7 @@ class LiveRadioPlayerTest {
         var prepareCount = 0
         var playSetCount = 0
         var icyTrackTitle: String? = null
+        var includeStopCommand: Boolean = true
 
         private val stationItem: MediaItem = MediaItem.Builder()
             .setMediaId("station:test1")
@@ -56,12 +59,12 @@ class LiveRadioPlayerTest {
                     Player.Commands.Builder()
                         .addAll(
                             COMMAND_PLAY_PAUSE,
-                            COMMAND_STOP,
                             COMMAND_PREPARE,
                             COMMAND_GET_CURRENT_MEDIA_ITEM,
                             COMMAND_GET_TIMELINE,
                             COMMAND_GET_METADATA
                         )
+                        .apply { if (includeStopCommand) add(COMMAND_STOP) }
                         .build()
                 )
                 .setPlaylist(playlist)
@@ -73,6 +76,11 @@ class LiveRadioPlayerTest {
 
         fun updateIcyTitle(title: String) {
             icyTrackTitle = title
+            invalidateState()
+        }
+
+        fun toggleStopCommand() {
+            includeStopCommand = !includeStopCommand
             invalidateState()
         }
 
@@ -150,5 +158,84 @@ class LiveRadioPlayerTest {
 
         backoff.reset()
         assertEquals(1_500L, backoff.nextDelayOrNull())
+    }
+
+    @Test
+    fun listenerReceivesSkipCommandsAndTransformedIcyMetadata() {
+        val backing = RecordingBasePlayer()
+        val forwarding = StopOnPauseForwardingPlayer(backing) {}
+
+        var observedCommands: Player.Commands? = null
+        var observedMetadata: MediaMetadata? = null
+        val listener = object : Player.Listener {
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                observedCommands = availableCommands
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                observedMetadata = mediaMetadata
+            }
+        }
+        forwarding.addListener(listener)
+        // Initialize SimpleBasePlayer baseline state before mutating ICY metadata / commands
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+
+        backing.updateIcyTitle("Queen - Bohemian Rhapsody")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("NPO Radio 1", observedMetadata?.title)
+        assertEquals("Queen - Bohemian Rhapsody", observedMetadata?.subtitle)
+        backing.toggleStopCommand()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(observedCommands != null)
+        assertTrue(observedCommands!!.contains(Player.COMMAND_SEEK_TO_NEXT))
+        assertTrue(observedCommands!!.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+        forwarding.removeListener(listener)
+    }
+
+    @Test
+    fun pauseExposesReadyNotPlayingStateForAndroidAutoResumeWhileBackingStops() {
+        val backing = RecordingBasePlayer()
+        val forwarding = StopOnPauseForwardingPlayer(backing) {}
+
+        val observedStates = mutableListOf<Int>()
+        forwarding.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                observedStates.add(playbackState)
+            }
+        })
+
+        forwarding.pause()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Backing ExoPlayer stopped to release live network buffer...
+        assertEquals(1, backing.stopCount)
+        assertEquals(Player.STATE_IDLE, backing.currentState)
+        // ...while Media3/Android Auto sees STATE_READY + playWhenReady=false (= STATE_PAUSED)
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+        assertEquals(false, forwarding.playWhenReady)
+        assertTrue("Listener must not receive STATE_IDLE on user pause", !observedStates.contains(Player.STATE_IDLE))
+
+        // Resuming calls prepare() on the stopped backing player and starts live again
+        forwarding.play()
+        assertEquals(1, backing.prepareCount)
+        assertEquals(1, backing.playSetCount)
+    }
+
+    @Test
+    fun reconnectControllerCancelsPendingRetryOnUserStop() = kotlinx.coroutines.test.runTest {
+        var reconnectCalls = 0
+        val controller = ReconnectController(
+            scope = this,
+            backoff = ReconnectBackoff(listOf(1_000L, 2_000L)),
+            onReconnect = { reconnectCalls++ }
+        )
+
+        controller.scheduleReconnect()
+        controller.cancelAndReset()
+        testScheduler.advanceTimeBy(5_000L)
+        testScheduler.runCurrent()
+
+        assertEquals(0, reconnectCalls)
     }
 }

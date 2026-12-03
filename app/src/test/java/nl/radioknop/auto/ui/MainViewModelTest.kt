@@ -118,7 +118,8 @@ class MainViewModelTest {
             override suspend fun fetchCatalogJson(): String = sampleApiJson
         },
         cacheStore = CatalogCacheStore(tempFolder.newFolder()),
-        parser = StationCatalogParser()
+        parser = StationCatalogParser(),
+        ioDispatcher = testDispatcher
     )
 
     @Test
@@ -265,5 +266,50 @@ class MainViewModelTest {
         assertFalse(viewModel.uiState.value.isSearchOpen)
 
         assertFalse(viewModel.onNavigateBack())
+    }
+
+    @Test
+    fun togglePlayStopPreservesSavedGenreContextOnResume() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "genre_resume.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val saved = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "",
+            genreId = "rock"
+        )
+        recentStore.recordPlayed(saved, PlaybackContext.GenreContext("rock"))
+
+        val gateway = object : PlaybackGateway {
+            private val _state = MutableStateFlow(PlaybackUiState())
+            override val playbackState: StateFlow<PlaybackUiState> = _state.asStateFlow()
+            val playedCalls = mutableListOf<Pair<Station, PlaybackContext>>()
+            override fun playStation(station: Station, context: PlaybackContext) {
+                playedCalls.add(station to context)
+                _state.value = PlaybackUiState(activeStation = station, isPlaying = true)
+            }
+            override fun togglePlayStop() { /* controller not yet connected -> no-op */ }
+            override fun stop() { _state.value = _state.value.copy(isPlaying = false) }
+            override fun skipNext() {}
+            override fun skipPrevious() {}
+        }
+
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+        viewModel.onTogglePlayStop() // stop
+        advanceUntilIdle()
+        viewModel.onTogglePlayStop() // resume via fallback playStation
+        advanceUntilIdle()
+
+        assertEquals(2, gateway.playedCalls.size)
+        assertEquals(PlaybackContext.GenreContext("rock"), gateway.playedCalls.last().second)
     }
 }

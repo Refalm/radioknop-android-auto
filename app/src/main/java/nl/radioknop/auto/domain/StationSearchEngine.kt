@@ -43,9 +43,16 @@ class StationSearchEngine {
 
         findBestMatch(catalog, trimmed)?.let { return it }
 
-        val stripped = stripFillerWords(trimmed)
-        if (stripped.isNotEmpty() && stripped != trimmed.lowercase(Locale.ROOT)) {
-            return findBestMatch(catalog, stripped)
+        // First strip command/app filler words while preserving "radio" (e.g. "Speel NPO Radio 1 op RADIOKNOP" -> "npo radio 1").
+        val withoutCommands = stripWords(trimmed, COMMAND_FILLERS)
+        if (withoutCommands.isNotEmpty() && withoutCommands != trimmed.lowercase(Locale.ROOT)) {
+            findBestMatch(catalog, withoutCommands)?.let { return it }
+        }
+
+        // Secondary fallback: also strip generic "radio" if still unmatched.
+        val withoutRadio = stripWords(trimmed, COMMAND_FILLERS + "radio")
+        if (withoutRadio.isNotEmpty() && withoutRadio != withoutCommands) {
+            return findBestMatch(catalog, withoutRadio)
         }
         return null
     }
@@ -86,13 +93,17 @@ class StationSearchEngine {
         }
     }
 
-    private fun stripFillerWords(query: String): String {
-        val fillers = setOf("radio", "zender", "muziek", "music", "station", "speel", "play", "op", "radioknop")
-        return query
+    private fun stripWords(query: String, wordsToStrip: Set<String>): String =
+        query
             .lowercase(Locale.ROOT)
             .split(Regex("\\s+"))
-            .filterNot { it in fillers }
+            .filterNot { it in wordsToStrip }
             .joinToString(" ")
             .trim()
+
+    companion object {
+        private val COMMAND_FILLERS = setOf(
+            "zender", "muziek", "music", "station", "speel", "play", "op", "on", "radioknop"
+        )
     }
 }

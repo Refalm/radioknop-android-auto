@@ -19,10 +19,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
@@ -33,6 +31,7 @@ import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
 import nl.radioknop.auto.domain.PlaybackContext
 import nl.radioknop.auto.domain.RecentHistory
+import nl.radioknop.auto.domain.RecentSkipStepper
 import nl.radioknop.auto.domain.Station
 import nl.radioknop.auto.domain.StationCatalog
 import nl.radioknop.auto.domain.StationSearchEngine
@@ -43,7 +42,8 @@ class RadioknopLibraryCallback(
     private val recentStore: RecentStationsStore,
     private val searchEngine: StationSearchEngine,
     private val browseTreeBuilder: BrowseTreeBuilder,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onManualSelection: () -> Unit = {}
 ) : MediaLibraryService.MediaLibrarySession.Callback {
 
     override fun onConnect(
@@ -195,14 +195,22 @@ class RadioknopLibraryCallback(
     private suspend fun resolveAndRecordItems(items: List<MediaItem>): List<MediaItem> {
         val resolved = mutableListOf<MediaItem>()
         for (item in items) {
-            val searchQuery = item.requestMetadata.searchQuery?.trim()
-            if (!searchQuery.isNullOrEmpty()) {
-                val catalog = ensureCatalogLoaded()
-                val matched = searchEngine.resolveVoiceQuery(catalog, searchQuery)
-                if (matched != null) {
-                    recentStore.recordPlayed(matched, PlaybackContext.Recent)
-                    resolved.add(browseTreeBuilder.buildPlayableStationItem(matched))
+            val rawSearchQuery = item.requestMetadata.searchQuery
+            if (rawSearchQuery != null) {
+                val query = rawSearchQuery.trim()
+                val matched = if (query.isEmpty()) {
+                    // Generic "Play music on RADIOKNOP": resume last played or fall back to first station
+                    recentStore.currentState().lastPlayed
+                        ?: ensureCatalogLoaded().uniqueStations.firstOrNull()
+                } else {
+                    searchEngine.resolveVoiceQuery(ensureCatalogLoaded(), query)
                 }
+                if (matched == null) {
+                    throw IllegalArgumentException("No station found for voice query: $query")
+                }
+                onManualSelection()
+                recentStore.recordPlayed(matched, PlaybackContext.Recent)
+                resolved.add(browseTreeBuilder.buildPlayableStationItem(matched))
                 continue
             }
 
@@ -218,9 +226,11 @@ class RadioknopLibraryCallback(
             val station = stationId?.let { resolveStationById(it) } ?: extractStationFromItem(item)
 
             if (station != null) {
+                onManualSelection()
                 recentStore.recordPlayed(station, context)
                 resolved.add(browseTreeBuilder.buildPlayableStationItem(station, contextGenreId = contextGenreId))
             } else if (item.localConfiguration != null) {
+                onManualSelection()
                 resolved.add(item)
             }
         }
@@ -276,10 +286,10 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val reconnectBackoff = ReconnectBackoff()
+    private val recentSkipStepper = RecentSkipStepper()
 
     private var mediaLibrarySession: MediaLibrarySession? = null
-    private var reconnectJob: Job? = null
+    private lateinit var reconnectController: ReconnectController
     private lateinit var browseTreeBuilder: BrowseTreeBuilder
 
     override fun onCreate() {
@@ -292,29 +302,42 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         )
 
         val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this)
-        val forwardingPlayer = StopOnPauseForwardingPlayer(exoPlayer) { offset ->
-            skipStation(offset)
-        }
+        reconnectController = ReconnectController(
+            scope = serviceScope,
+            backoff = ReconnectBackoff(),
+            onReconnect = {
+                if (exoPlayer.currentMediaItem != null) {
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                }
+            }
+        )
+        val forwardingPlayer = StopOnPauseForwardingPlayer(
+            player = exoPlayer,
+            onUserPauseOrStop = { reconnectController.cancelAndReset() },
+            onSkipStation = { offset -> skipStation(offset) }
+        )
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    reconnectBackoff.reset()
-                    reconnectJob?.cancel()
+                    reconnectController.cancelAndReset()
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                reconnectController.cancelAndReset()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) {
+                    reconnectController.cancelAndReset()
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 if (isRecoverableNetworkError(error.errorCode)) {
-                    val delayMs = reconnectBackoff.nextDelayOrNull() ?: return
-                    reconnectJob?.cancel()
-                    reconnectJob = serviceScope.launch {
-                        delay(delayMs)
-                        if (exoPlayer.currentMediaItem != null) {
-                            exoPlayer.prepare()
-                            exoPlayer.play()
-                        }
-                    }
+                    reconnectController.scheduleReconnect()
                 }
             }
         })
@@ -324,7 +347,11 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             recentStore = container.recentStationsStore,
             searchEngine = container.searchEngine,
             browseTreeBuilder = browseTreeBuilder,
-            scope = serviceScope
+            scope = serviceScope,
+            onManualSelection = {
+                recentSkipStepper.reset()
+                reconnectController.cancelAndReset()
+            }
         )
 
         mediaLibrarySession = MediaLibrarySession.Builder(this, forwardingPlayer, callback).build()
@@ -334,14 +361,21 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             container.stationRepository.loadInitial()
         }
 
-        // Keep Android Auto's Recent tab synchronized whenever playback history changes
+        // Keep Android Auto's ROOT & Recent tabs synchronized whenever history membership or order changes
         serviceScope.launch {
             container.recentStationsStore.state
-                .map { it.recentStations.size }
+                .map { it.recentStations.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { count ->
-                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.ROOT, if (count > 0) 2 else 1, null)
-                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_RECENT, count, null)
+                .collect { hasRecent ->
+                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.ROOT, if (hasRecent) 2 else 1, null)
+                }
+        }
+        serviceScope.launch {
+            container.recentStationsStore.state
+                .map { it.recentStations.map(Station::id) }
+                .distinctUntilChanged()
+                .collect { ids ->
+                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_RECENT, ids.size, null)
                 }
         }
     }
@@ -350,7 +384,9 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onDestroy() {
-        reconnectJob?.cancel()
+        if (::reconnectController.isInitialized) {
+            reconnectController.cancelAndReset()
+        }
         mainHandler.removeCallbacksAndMessages(null)
         mediaLibrarySession?.run {
             player.release()
@@ -371,14 +407,25 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
                 ?: recentState.lastPlayed?.id
                 ?: return@launch
             val catalog = container.stationRepository.currentCatalogOrNull() ?: StationCatalog.EMPTY
-            val nextStation = RecentHistory.adjacentStation(
-                currentStationId = currentId,
-                context = recentState.lastContext,
-                recent = recentState.recentStations,
-                catalog = catalog,
-                offset = offset
-            ) ?: return@launch
+            val nextStation = when (val context = recentState.lastContext) {
+                PlaybackContext.Recent -> recentSkipStepper.step(
+                    currentStationId = currentId,
+                    liveRecent = recentState.recentStations,
+                    offset = offset
+                )
+                is PlaybackContext.GenreContext -> {
+                    recentSkipStepper.reset()
+                    RecentHistory.adjacentStation(
+                        currentStationId = currentId,
+                        context = context,
+                        recent = recentState.recentStations,
+                        catalog = catalog,
+                        offset = offset
+                    )
+                }
+            } ?: return@launch
 
+            reconnectController.cancelAndReset()
             val contextGenreId = (recentState.lastContext as? PlaybackContext.GenreContext)?.genreId
             container.recentStationsStore.recordPlayed(nextStation, recentState.lastContext)
             val nextItem = browseTreeBuilder.buildPlayableStationItem(nextStation, contextGenreId = contextGenreId)

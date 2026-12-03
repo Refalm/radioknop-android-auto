@@ -161,13 +161,15 @@ fun RadioAppScreen(
                         recentStations = uiState.recentStations,
                         showAllRecent = uiState.showAllRecent,
                         genres = catalog?.genres.orEmpty(),
+                        isCatalogError = uiState.catalogState is CatalogState.Error,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
                         onSelectRecentStation = { station ->
                             onSelectStation(station, PlaybackContext.Recent)
                         },
                         onToggleShowAllRecent = onToggleShowAllRecent,
-                        onSelectGenre = onSelectGenre
+                        onSelectGenre = onSelectGenre,
+                        onRetry = onRetry
                     )
                 }
             }
@@ -272,11 +274,13 @@ private fun HomeBrowseList(
     recentStations: List<Station>,
     showAllRecent: Boolean,
     genres: List<Genre>,
+    isCatalogError: Boolean,
     activeStationId: String?,
     isPlaying: Boolean,
     onSelectRecentStation: (Station) -> Unit,
     onToggleShowAllRecent: () -> Unit,
-    onSelectGenre: (String) -> Unit
+    onSelectGenre: (String) -> Unit,
+    onRetry: () -> Unit
 ) {
     val visibleRecent = if (showAllRecent) recentStations else recentStations.take(COMPACT_RECENT_COUNT)
 
@@ -329,6 +333,25 @@ private fun HomeBrowseList(
                     genre = genre,
                     onClick = { onSelectGenre(genre.id) }
                 )
+            }
+        } else if (isCatalogError) {
+            item(key = "catalog_error_inline") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = stringResource(R.string.error_network_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = onRetry) {
+                        Text(text = stringResource(R.string.retry_action))
+                    }
+                }
             }
         }
     }

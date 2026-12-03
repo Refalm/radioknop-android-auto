@@ -39,3 +39,27 @@ object RecentHistory {
         return list[nextIndex]
     }
 }
+
+/**
+ * Preserves a stable snapshot of the Recent list while stepping via Next/Previous
+ * so recording the newly played station at index 0 does not ping-pong between two stations.
+ */
+class RecentSkipStepper {
+    private var snapshot: List<Station> = emptyList()
+
+    fun step(currentStationId: String, liveRecent: List<Station>, offset: Int): Station? {
+        if (snapshot.size <= 1 || snapshot.none { it.id == currentStationId }) {
+            snapshot = liveRecent
+        }
+        if (snapshot.size <= 1) return null
+
+        val currentIndex = snapshot.indexOfFirst { it.id == currentStationId }
+        val baseIndex = if (currentIndex == -1) 0 else currentIndex
+        val nextIndex = Math.floorMod(baseIndex + offset, snapshot.size)
+        return snapshot[nextIndex]
+    }
+
+    fun reset() {
+        snapshot = emptyList()
+    }
+}

@@ -28,10 +28,13 @@ class StationCatalogParser(
             if (genreId.isEmpty() || element !is JsonArray) continue
 
             val genreStations = mutableListOf<Station>()
+            val seenInGenre = HashSet<String>()
             for (item in element) {
                 if (item !is JsonObject) continue
                 val station = parseStation(item, genreId) ?: continue
-                genreStations.add(station)
+                if (seenInGenre.add(station.id)) {
+                    genreStations.add(station)
+                }
                 uniqueById.putIfAbsent(station.id, station)
             }
 

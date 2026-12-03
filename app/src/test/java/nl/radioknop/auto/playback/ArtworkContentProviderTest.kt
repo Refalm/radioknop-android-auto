@@ -52,4 +52,34 @@ class ArtworkContentProviderTest {
             }
         }
     }
+
+    @Test
+    fun concurrentOpenFileCallsSucceedWithoutTmpFileRace() {
+        val authority = "nl.radioknop.auto.artwork"
+        val info = ProviderInfo().apply { this.authority = authority }
+        val provider = Robolectric.buildContentProvider(ArtworkContentProvider::class.java)
+            .create(info)
+            .get()
+
+        val uri = ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_GENRE_RADIO)
+        val errors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val threads = (1..8).map {
+            Thread {
+                latch.await()
+                try {
+                    provider.openFile(uri, "r")!!.use { pfd ->
+                        val bytes = FileInputStream(pfd.fileDescriptor).readBytes()
+                        assertTrue(bytes.size > 8)
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }.apply { start() }
+        }
+        latch.countDown()
+        threads.forEach { it.join(5_000) }
+
+        assertTrue("Expected no concurrent errors, got: $errors", errors.isEmpty())
+    }
 }
