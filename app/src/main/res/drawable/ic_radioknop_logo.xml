@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Calm deep slate background circle -->
+    <path
+        android:fillColor="#1B3B5A"
+        android:pathData="M48,4 A44,44 0 1,1 47.99,4 Z" />
+    <!-- Tactile rotary radio knob ring -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,20 A28,28 0 1,1 47.99,20 Z M48,26 A22,22 0 1,0 48.01,26 Z" />
+    <!-- Inner dial -->
+    <path
+        android:fillColor="#E65100"
+        android:pathData="M48,30 A18,18 0 1,1 47.99,30 Z" />
+    <!-- Knob indicator notch -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46,32 L50,32 L50,45 L46,45 Z" />
+</vector>

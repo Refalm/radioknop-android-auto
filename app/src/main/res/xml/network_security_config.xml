@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow third-party radio streams that still broadcast over HTTP -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- Strictly require HTTPS for the RADIOKNOP catalog API -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">radioknop.nl</domain>
+    </domain-config>
+</network-security-config>
