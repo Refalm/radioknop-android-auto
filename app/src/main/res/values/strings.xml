@@ -7,7 +7,6 @@
     <string name="search_action">Search</string>
     <string name="clear_search">Clear search</string>
     <string name="navigate_back">Back</string>
-    <string name="no_recent_stations">No recently played stations yet.</string>
     <string name="no_search_results">No stations found.</string>
     <string name="error_network_title">Could not load stations. Check your connection.</string>
     <string name="error_stream_failed">Could not play this station.</string>
@@ -21,5 +20,8 @@
     <string name="status_stopped">Stopped</string>
     <string name="show_all_recent">Show all (%1$d)</string>
     <string name="show_less_recent">Show less</string>
-    <string name="station_count">%1$d stations</string>
+    <plurals name="station_count">
+        <item quantity="one">%1$d station</item>
+        <item quantity="other">%1$d stations</item>
+    </plurals>
 </resources>

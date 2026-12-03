@@ -2,8 +2,10 @@ package nl.radioknop.auto.playback
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import nl.radioknop.auto.domain.Genre
 import nl.radioknop.auto.domain.Station
@@ -29,6 +31,7 @@ object BrowseIds {
         mediaId.takeIf { it.startsWith(STATION_PREFIX) }?.removePrefix(STATION_PREFIX)?.takeIf { it.isNotEmpty() }
 }
 
+@OptIn(UnstableApi::class)
 class BrowseTreeBuilder(
     private val artworkAuthority: String,
     private val recentTabTitle: String,

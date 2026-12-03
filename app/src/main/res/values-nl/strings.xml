@@ -7,7 +7,6 @@
     <string name="search_action">Zoeken</string>
     <string name="clear_search">Zoekopdracht wissen</string>
     <string name="navigate_back">Terug</string>
-    <string name="no_recent_stations">Nog geen recent afgespeelde zenders.</string>
     <string name="no_search_results">Geen zenders gevonden.</string>
     <string name="error_network_title">Kan zenders niet laden. Controleer je verbinding.</string>
     <string name="error_stream_failed">Deze zender kan nu niet worden afgespeeld.</string>
@@ -21,5 +20,8 @@
     <string name="status_stopped">Gestopt</string>
     <string name="show_all_recent">Toon alle (%1$d)</string>
     <string name="show_less_recent">Toon minder</string>
-    <string name="station_count">%1$d zenders</string>
+    <plurals name="station_count">
+        <item quantity="one">%1$d zender</item>
+        <item quantity="other">%1$d zenders</item>
+    </plurals>
 </resources>
