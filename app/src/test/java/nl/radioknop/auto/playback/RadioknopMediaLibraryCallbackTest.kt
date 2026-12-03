@@ -1,0 +1,237 @@
+package nl.radioknop.auto.playback
+
+import android.os.Bundle
+import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import nl.radioknop.auto.data.CatalogCacheStore
+import nl.radioknop.auto.data.RadioknopApi
+import nl.radioknop.auto.data.RecentStationsStore
+import nl.radioknop.auto.data.StationRepository
+import nl.radioknop.auto.domain.PlaybackContext
+import nl.radioknop.auto.domain.Station
+import nl.radioknop.auto.domain.StationCatalogParser
+import nl.radioknop.auto.domain.StationSearchEngine
+import nl.radioknop.auto.domain.stationIdFromUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RadioknopMediaLibraryCallbackTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private var activeSession: MediaLibraryService.MediaLibrarySession? = null
+
+    class StubMediaLibraryService : MediaLibraryService() {
+        override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = null
+    }
+
+    private class MinimalPlayer : SimpleBasePlayer(Looper.getMainLooper()) {
+        override fun getState(): State = State.Builder()
+            .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
+            .setPlaybackState(STATE_IDLE)
+            .build()
+
+        override fun handleSetMediaItems(
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<*> = Futures.immediateVoidFuture()
+    }
+
+    @After
+    fun tearDown() {
+        activeSession?.release()
+        testScope.cancel()
+    }
+
+    private val sampleApiJson = """
+        {
+          "jazz": [
+            {
+              "name": "Jazz FM",
+              "description": "Klassieke jazz.",
+              "url": "https://stream.example.nl/jazz-fm",
+              "website": "https://jazz.example.nl"
+            }
+          ],
+          "rock": [
+            {
+              "name": "Arrow Classic Rock",
+              "description": "Rock hits.",
+              "url": "https://stream.example.nl/arrow",
+              "website": "https://arrow.nl"
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private fun createFixture(): Triple<RadioknopLibraryCallback, MediaLibraryService.MediaLibrarySession, RecentStationsStore> {
+        val repo = StationRepository(
+            api = object : RadioknopApi {
+                override suspend fun fetchCatalogJson(): String = sampleApiJson
+            },
+            cacheStore = CatalogCacheStore(tempFolder.newFolder()),
+            parser = StationCatalogParser()
+        )
+        runBlocking { repo.loadInitial() }
+
+        val dsFile = File(tempFolder.newFolder(), "recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = testScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val browseTreeBuilder = BrowseTreeBuilder(
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            recentTabTitle = "Recent",
+            genresTabTitle = "Genres"
+        )
+        val callback = RadioknopLibraryCallback(
+            repository = repo,
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            browseTreeBuilder = browseTreeBuilder,
+            scope = testScope
+        )
+        val service = Robolectric.setupService(StubMediaLibraryService::class.java)
+        val session = MediaLibraryService.MediaLibrarySession.Builder(service, MinimalPlayer(), callback)
+            .setId("test-session-${System.nanoTime()}")
+            .build()
+        activeSession = session
+        return Triple(callback, session, recentStore)
+    }
+
+    private fun testBrowser(): MediaSession.ControllerInfo =
+        MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            "com.google.android.projection.gearhead",
+            1,
+            1,
+            0,
+            0,
+            false,
+            Bundle.EMPTY
+        )
+
+    @Test
+    fun onGetLibraryRootWithIsRecentReturnsRecentRoot() {
+        val (callback, session, _) = createFixture()
+        val params = MediaLibraryService.LibraryParams.Builder().setRecent(true).build()
+
+        val result = callback.onGetLibraryRoot(session, testBrowser(), params).get()
+
+        assertEquals(LibraryResult.RESULT_SUCCESS, result.resultCode)
+        assertEquals(BrowseIds.RECENT_ROOT, result.value?.mediaId)
+        assertTrue(result.params?.extras?.getBoolean(BrowseTreeBuilder.EXTRA_SEARCH_SUPPORTED) == true)
+        assertTrue(result.params?.extras?.getBoolean(BrowseTreeBuilder.EXTRA_CONTENT_STYLE_SUPPORTED) == true)
+    }
+
+    @Test
+    fun onPlaybackResumptionReturnsSavedLastStationEvenIfRemovedFromCatalog() {
+        val (callback, session, recentStore) = createFixture()
+        val removedStation = Station(
+            id = stationIdFromUrl("https://stream.example.nl/old-removed"),
+            name = "Old Removed Radio",
+            description = "Niet meer in api.php",
+            streamUrl = "https://stream.example.nl/old-removed",
+            website = "",
+            genreId = "nostalgisch"
+        )
+        runBlocking { recentStore.recordPlayed(removedStation, PlaybackContext.Recent) }
+
+        val resumed = callback.onPlaybackResumption(session, testBrowser()).get()
+
+        assertEquals(1, resumed.mediaItems.size)
+        assertEquals("Old Removed Radio", resumed.mediaItems.first().mediaMetadata.title)
+        assertEquals(
+            "https://stream.example.nl/old-removed",
+            resumed.mediaItems.first().localConfiguration?.uri.toString()
+        )
+    }
+
+    @Test
+    fun onSearchAndOnGetSearchResultReturnRankedMatchesAndHandleNoMatch() {
+        val (callback, session, _) = createFixture()
+        val browser = testBrowser()
+
+        val searchResult = callback.onSearch(session, browser, "jazz", null).get()
+        assertEquals(LibraryResult.RESULT_SUCCESS, searchResult.resultCode)
+
+        val matches = callback.onGetSearchResult(session, browser, "jazz", 0, 20, null).get()
+        assertEquals(LibraryResult.RESULT_SUCCESS, matches.resultCode)
+        assertEquals(listOf("Jazz FM"), matches.value?.map { it.mediaMetadata.title.toString() })
+
+        val noMatches = callback.onGetSearchResult(session, browser, "unknown-xyz", 0, 20, null).get()
+        assertEquals(LibraryResult.RESULT_SUCCESS, noMatches.resultCode)
+        assertTrue(noMatches.value.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun onSetMediaItemsWithSearchQueryResolvesVoiceCommandForGenreAndStation() {
+        val (callback, session, _) = createFixture()
+        val voiceItem = MediaItem.Builder()
+            .setRequestMetadata(
+                MediaItem.RequestMetadata.Builder()
+                    .setSearchQuery("jazz")
+                    .build()
+            )
+            .build()
+
+        val resolved = callback.onSetMediaItems(
+            session,
+            testBrowser(),
+            mutableListOf(voiceItem),
+            0,
+            0L
+        ).get()
+
+        assertEquals(1, resolved.mediaItems.size)
+        assertEquals("Jazz FM", resolved.mediaItems.first().mediaMetadata.title)
+        assertEquals(
+            "https://stream.example.nl/jazz-fm",
+            resolved.mediaItems.first().localConfiguration?.uri.toString()
+        )
+    }
+
+    @Test
+    fun onAddMediaItemsHydratesStreamUriAndRecordsRecentHistory() {
+        val (callback, session, recentStore) = createFixture()
+        val arrowId = stationIdFromUrl("https://stream.example.nl/arrow")
+        val stubItem = MediaItem.Builder()
+            .setMediaId(BrowseIds.stationId(arrowId))
+            .build()
+
+        val hydrated = callback.onAddMediaItems(session, testBrowser(), mutableListOf(stubItem)).get()
+
+        assertEquals(1, hydrated.size)
+        assertEquals("Arrow Classic Rock", hydrated.first().mediaMetadata.title)
+        assertEquals(
+            "https://stream.example.nl/arrow",
+            hydrated.first().localConfiguration?.uri.toString()
+        )
+        val recentState = runBlocking { recentStore.currentState() }
+        assertEquals("Arrow Classic Rock", recentState.lastPlayed?.name)
+    }
+}
