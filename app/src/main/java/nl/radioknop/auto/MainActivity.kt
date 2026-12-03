@@ -1,0 +1,68 @@
+package nl.radioknop.auto
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import nl.radioknop.auto.ui.MainViewModel
+import nl.radioknop.auto.ui.RadioAppScreen
+import nl.radioknop.auto.ui.theme.RadioknopTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val appContainer
+        get() = (application as RadioknopApplication).container
+
+    private val viewModel: MainViewModel by viewModels {
+        MainViewModel.Factory(
+            repository = appContainer.stationRepository,
+            recentStore = appContainer.recentStationsStore,
+            searchEngine = appContainer.searchEngine,
+            playbackGateway = appContainer.playbackGateway
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            RadioknopTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                BackHandler(enabled = uiState.isSearchOpen || uiState.selectedGenreId != null) {
+                    viewModel.onNavigateBack()
+                }
+
+                RadioAppScreen(
+                    uiState = uiState,
+                    onSelectStation = viewModel::onSelectStation,
+                    onSelectGenre = viewModel::onSelectGenre,
+                    onToggleShowAllRecent = viewModel::onToggleShowAllRecent,
+                    onOpenSearch = viewModel::onOpenSearch,
+                    onSearchQueryChanged = viewModel::onSearchQueryChanged,
+                    onClearSearch = viewModel::onClearSearch,
+                    onNavigateBack = { viewModel.onNavigateBack() },
+                    onTogglePlayStop = viewModel::onTogglePlayStop,
+                    onSkipPrevious = viewModel::onSkipPrevious,
+                    onSkipNext = viewModel::onSkipNext,
+                    onRetry = viewModel::onRetryCatalogLoad
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        appContainer.playbackGateway.connect()
+    }
+
+    override fun onStop() {
+        appContainer.playbackGateway.release()
+        super.onStop()
+    }
+}
