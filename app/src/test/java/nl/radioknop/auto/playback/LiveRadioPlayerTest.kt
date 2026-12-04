@@ -187,9 +187,9 @@ class LiveRadioPlayerTest {
         assertEquals("Queen - Bohemian Rhapsody", observedMetadata?.subtitle)
         backing.toggleStopCommand()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(observedCommands != null)
-        assertTrue(observedCommands!!.contains(Player.COMMAND_SEEK_TO_NEXT))
-        assertTrue(observedCommands!!.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+        val commands = checkNotNull(observedCommands)
+        assertTrue(commands.contains(Player.COMMAND_SEEK_TO_NEXT))
+        assertTrue(commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
         forwarding.removeListener(listener)
     }
 

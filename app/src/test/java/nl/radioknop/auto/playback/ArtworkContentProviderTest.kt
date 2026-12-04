@@ -31,7 +31,7 @@ class ArtworkContentProviderTest {
             assertEquals("image/png", provider.getType(uri))
             val pfd = provider.openFile(uri, "r")
             assertNotNull("Expected descriptor for $key", pfd)
-            pfd!!.use { descriptor ->
+            pfd.use { descriptor ->
                 val bytes = FileInputStream(descriptor.fileDescriptor).readBytes()
                 assertTrue("Expected PNG bytes for $key", bytes.size > 8)
                 // PNG magic header: 89 50 4E 47
@@ -68,7 +68,7 @@ class ArtworkContentProviderTest {
             Thread {
                 latch.await()
                 try {
-                    provider.openFile(uri, "r")!!.use { pfd ->
+                    provider.openFile(uri, "r").use { pfd ->
                         val bytes = FileInputStream(pfd.fileDescriptor).readBytes()
                         assertTrue(bytes.size > 8)
                     }
