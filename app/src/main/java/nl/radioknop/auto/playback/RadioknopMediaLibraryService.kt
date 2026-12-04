@@ -1,7 +1,7 @@
 package nl.radioknop.auto.playback
 
-import android.os.Handler
-import android.os.Looper
+import android.app.PendingIntent
+import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -23,10 +23,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import nl.radioknop.auto.MainActivity
 import nl.radioknop.auto.RadioknopApplication
 import nl.radioknop.auto.R
+import nl.radioknop.auto.data.CatalogState
 import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
 import nl.radioknop.auto.domain.PlaybackContext
@@ -70,6 +73,7 @@ class RadioknopLibraryCallback(
         val isRecent = params?.isRecent == true
         val rootItem = browseTreeBuilder.buildRootItem(isRecentRequest = isRecent)
         val libraryParams = MediaLibraryService.LibraryParams.Builder()
+            .setRecent(isRecent)
             .setExtras(browseTreeBuilder.buildRootHintsExtras())
             .build()
         return Futures.immediateFuture(LibraryResult.ofItem(rootItem, libraryParams))
@@ -274,9 +278,10 @@ class RadioknopLibraryCallback(
 
     private fun paginate(items: List<MediaItem>, page: Int, pageSize: Int): ImmutableList<MediaItem> {
         if (page < 0 || pageSize <= 0 || items.isEmpty()) return ImmutableList.of()
-        val fromIndex = page * pageSize
-        if (fromIndex >= items.size) return ImmutableList.of()
-        val toIndex = minOf(fromIndex + pageSize, items.size)
+        val fromIndexLong = page.toLong() * pageSize.toLong()
+        if (fromIndexLong >= items.size) return ImmutableList.of()
+        val fromIndex = fromIndexLong.toInt()
+        val toIndex = minOf(fromIndexLong + pageSize.toLong(), items.size.toLong()).toInt()
         return ImmutableList.copyOf(items.subList(fromIndex, toIndex))
     }
 }
@@ -285,7 +290,6 @@ class RadioknopLibraryCallback(
 class RadioknopMediaLibraryService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val recentSkipStepper = RecentSkipStepper()
 
     private var mediaLibrarySession: MediaLibrarySession? = null
@@ -354,11 +358,31 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             }
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, forwardingPlayer, callback).build()
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        mediaLibrarySession = MediaLibrarySession.Builder(this, forwardingPlayer, callback)
+            .setSessionActivity(sessionActivityIntent)
+            .build()
 
         // Warm catalog from disk cache immediately on service startup
         serviceScope.launch {
             container.stationRepository.loadInitial()
+        }
+
+        // Keep Android Auto's Genres tab synchronized whenever the station catalog loads or refreshes
+        serviceScope.launch {
+            container.stationRepository.state
+                .mapNotNull { state -> (state as? CatalogState.Ready)?.catalog?.genres?.map { it.id } }
+                .distinctUntilChanged()
+                .collect { genreIds ->
+                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_GENRES, genreIds.size, null)
+                }
         }
 
         // Keep Android Auto's ROOT & Recent tabs synchronized whenever history membership or order changes
@@ -387,7 +411,6 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         if (::reconnectController.isInitialized) {
             reconnectController.cancelAndReset()
         }
-        mainHandler.removeCallbacksAndMessages(null)
         mediaLibrarySession?.run {
             player.release()
             release()
