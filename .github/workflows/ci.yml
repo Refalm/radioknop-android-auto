@@ -32,6 +32,9 @@ jobs:
       - name: Lint Markdown documentation
         uses: DavidAnson/markdownlint-cli2-action@v25
 
+      - name: Run release script unit tests
+        run: python3 -m unittest discover -s scripts -v
+
   android-check:
     name: Tests, Lint & Build (Corretto 21)
     runs-on: ubuntu-latest

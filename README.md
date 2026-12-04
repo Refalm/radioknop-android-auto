@@ -116,7 +116,9 @@ Bij installatie via de **Google Play Store** (inclusief Interne Testtrack) zijn 
 
 2. **Optionele S3-publicatie (AWS S3 of S3-compatible zoals R2 / MinIO / Scaleway):**
    - `S3_BUCKET`: naam van de bucket
-   - `S3_ACCESS_KEY_ID` en `S3_SECRET_ACCESS_KEY`: upload-credentials
+   - `S3_ACCESS_KEY_ID` en `S3_SECRET_ACCESS_KEY`: upload-credentials (met `s3:PutObject` en `s3:ListBucket` voor het automatisch bijwerken van `index.html`)
    - `S3_REGION` *(optioneel, standaard `eu-west-1`)*
    - `S3_ENDPOINT` *(optioneel, alleen nodig voor S3-compatible providers)*
    - `S3_PREFIX` *(optioneel pad-voorvoegsel in de bucket, bijv. `android-auto/`)*
+
+   Na elke upload inventariseert de release-workflow de bucket onder `S3_PREFIX` en werkt automatisch `${S3_PREFIX}index.html` bij met de nieuwste APK, alle releases en overige bestanden in de bucket.
