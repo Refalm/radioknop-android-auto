@@ -68,53 +68,55 @@ class BrowseTreeBuilder(
 
     fun buildRootChildren(hasRecent: Boolean): List<MediaItem> = buildList {
         if (hasRecent) {
-            add(
-                buildBrowsableTab(
-                    mediaId = BrowseIds.TAB_RECENT,
-                    title = recentTabTitle,
-                    iconKey = ArtworkContentProvider.KEY_TAB_RECENT
-                )
-            )
+            add(buildRecentTabItem())
         }
-        add(
-            buildBrowsableTab(
-                mediaId = BrowseIds.TAB_GENRES,
-                title = genresTabTitle,
-                iconKey = ArtworkContentProvider.KEY_TAB_GENRES
-            )
-        )
+        add(buildGenresTabItem())
     }
+
+    fun buildRecentTabItem(): MediaItem = buildBrowsableTab(
+        mediaId = BrowseIds.TAB_RECENT,
+        title = recentTabTitle,
+        iconKey = ArtworkContentProvider.KEY_TAB_RECENT
+    )
+
+    fun buildGenresTabItem(): MediaItem = buildBrowsableTab(
+        mediaId = BrowseIds.TAB_GENRES,
+        title = genresTabTitle,
+        iconKey = ArtworkContentProvider.KEY_TAB_GENRES
+    )
 
     fun buildRecentChildren(recent: List<Station>): List<MediaItem> =
         recent.map { station -> buildPlayableStationItem(station, contextGenreId = null) }
 
     fun buildGenreListChildren(catalog: StationCatalog): List<MediaItem> =
-        catalog.genres.map { genre ->
-            val extras = Bundle().apply {
-                putInt(
-                    MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
-                    MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
-                )
-            }
-            MediaItem.Builder()
-                .setMediaId(BrowseIds.genreId(genre.id))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(genre.displayName)
-                        .setIsBrowsable(true)
-                        .setIsPlayable(false)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS)
-                        .setArtworkUri(
-                            ArtworkContentProvider.uriForIcon(
-                                artworkAuthority,
-                                ArtworkContentProvider.KEY_GENRE_RADIO
-                            )
-                        )
-                        .setExtras(extras)
-                        .build()
-                )
-                .build()
+        catalog.genres.map(::buildGenreItem)
+
+    fun buildGenreItem(genre: Genre): MediaItem {
+        val extras = Bundle().apply {
+            putInt(
+                MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
+                MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+            )
         }
+        return MediaItem.Builder()
+            .setMediaId(BrowseIds.genreId(genre.id))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(genre.displayName)
+                    .setIsBrowsable(true)
+                    .setIsPlayable(false)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS)
+                    .setArtworkUri(
+                        ArtworkContentProvider.uriForIcon(
+                            artworkAuthority,
+                            ArtworkContentProvider.KEY_GENRE_RADIO
+                        )
+                    )
+                    .setExtras(extras)
+                    .build()
+            )
+            .build()
+    }
 
     fun buildGenreStationChildren(genre: Genre): List<MediaItem> =
         genre.stations.map { station ->

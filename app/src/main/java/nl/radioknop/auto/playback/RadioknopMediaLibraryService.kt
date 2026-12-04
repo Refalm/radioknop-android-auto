@@ -130,11 +130,27 @@ class RadioknopLibraryCallback(
         browser: MediaSession.ControllerInfo,
         mediaId: String
     ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
-        val stationId = BrowseIds.parseStationId(mediaId)
-            ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-        val station = resolveStationById(stationId)
-            ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-        LibraryResult.ofItem(browseTreeBuilder.buildPlayableStationItem(station), null)
+        val item: MediaItem? = when (mediaId) {
+            BrowseIds.ROOT -> browseTreeBuilder.buildRootItem(isRecentRequest = false)
+            BrowseIds.RECENT_ROOT -> browseTreeBuilder.buildRootItem(isRecentRequest = true)
+            BrowseIds.TAB_RECENT -> browseTreeBuilder.buildRecentTabItem()
+            BrowseIds.TAB_GENRES -> browseTreeBuilder.buildGenresTabItem()
+            else -> {
+                val genreId = BrowseIds.parseGenreId(mediaId)
+                if (genreId != null) {
+                    ensureCatalogLoaded().genreById(genreId)?.let { browseTreeBuilder.buildGenreItem(it) }
+                } else {
+                    BrowseIds.parseStationId(mediaId)
+                        ?.let { resolveStationById(it) }
+                        ?.let { browseTreeBuilder.buildPlayableStationItem(it) }
+                }
+            }
+        }
+        if (item != null) {
+            LibraryResult.ofItem(item, null)
+        } else {
+            LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+        }
     }
 
     override fun onAddMediaItems(

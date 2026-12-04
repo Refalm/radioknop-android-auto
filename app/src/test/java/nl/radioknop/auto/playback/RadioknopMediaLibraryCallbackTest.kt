@@ -10,6 +10,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -135,6 +136,57 @@ class RadioknopMediaLibraryCallbackTest {
             false,
             Bundle.EMPTY
         )
+
+    @Test
+    fun onGetItemResolvesBrowsableBrowseTreeNodesAndRejectsUnknownIds() {
+        val (callback, session, _) = createFixture()
+        val browser = testBrowser()
+
+        val browsableIds = listOf(
+            BrowseIds.ROOT,
+            BrowseIds.RECENT_ROOT,
+            BrowseIds.TAB_RECENT,
+            BrowseIds.TAB_GENRES,
+            BrowseIds.genreId("jazz")
+        )
+        for (id in browsableIds) {
+            val result = callback.onGetItem(session, browser, id).get()
+            assertEquals("Expected RESULT_SUCCESS for $id", LibraryResult.RESULT_SUCCESS, result.resultCode)
+            assertEquals(id, result.value?.mediaId)
+            assertEquals(true, result.value?.mediaMetadata?.isBrowsable)
+            assertEquals(false, result.value?.mediaMetadata?.isPlayable)
+        }
+
+        val unknownGenre = callback.onGetItem(session, browser, BrowseIds.genreId("does-not-exist")).get()
+        assertEquals(SessionError.ERROR_BAD_VALUE, unknownGenre.resultCode)
+
+        val unknownId = callback.onGetItem(session, browser, "unknown:item").get()
+        assertEquals(SessionError.ERROR_BAD_VALUE, unknownId.resultCode)
+    }
+
+    @Test
+    fun onSubscribeSucceedsForBrowsableNodesAndRejectsPlayableOrUnknownIds() {
+        val (callback, session, _) = createFixture()
+        val browser = testBrowser()
+
+        for (parentId in listOf(
+            BrowseIds.ROOT,
+            BrowseIds.RECENT_ROOT,
+            BrowseIds.TAB_RECENT,
+            BrowseIds.TAB_GENRES,
+            BrowseIds.genreId("jazz")
+        )) {
+            val result = callback.onSubscribe(session, browser, parentId, null).get()
+            assertEquals("Expected subscribe success for $parentId", LibraryResult.RESULT_SUCCESS, result.resultCode)
+        }
+
+        val stationId = BrowseIds.stationId(stationIdFromUrl("https://stream.example.nl/jazz-fm"))
+        val playableSub = callback.onSubscribe(session, browser, stationId, null).get()
+        assertEquals(SessionError.ERROR_BAD_VALUE, playableSub.resultCode)
+
+        val unknownSub = callback.onSubscribe(session, browser, "unknown:node", null).get()
+        assertEquals(SessionError.ERROR_BAD_VALUE, unknownSub.resultCode)
+    }
 
     @Test
     fun onGetLibraryRootWithIsRecentReturnsRecentRoot() {
