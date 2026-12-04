@@ -22,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
@@ -305,7 +304,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             genresTabTitle = getString(R.string.tab_genres)
         )
 
-        val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this)
+        val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this, container.sharedHttpClient)
         reconnectController = ReconnectController(
             scope = serviceScope,
             backoff = ReconnectBackoff(),
@@ -340,7 +339,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (isRecoverableNetworkError(error.errorCode)) {
+                if (exoPlayer.playWhenReady && isRecoverableNetworkError(error.errorCode)) {
                     reconnectController.scheduleReconnect()
                 }
             }
@@ -385,27 +384,34 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
                 }
         }
 
-        // Keep Android Auto's ROOT & Recent tabs synchronized whenever history membership or order changes
+        // Keep Android Auto's ROOT & Recent tabs synchronized using a single DataStore subscription
         serviceScope.launch {
-            container.recentStationsStore.state
-                .map { it.recentStations.isNotEmpty() }
-                .distinctUntilChanged()
-                .collect { hasRecent ->
+            var lastHasRecent: Boolean? = null
+            var lastRecentIds: List<String>? = null
+            container.recentStationsStore.state.collect { state ->
+                val hasRecent = state.recentStations.isNotEmpty()
+                if (hasRecent != lastHasRecent) {
+                    lastHasRecent = hasRecent
                     mediaLibrarySession?.notifyChildrenChanged(BrowseIds.ROOT, if (hasRecent) 2 else 1, null)
                 }
-        }
-        serviceScope.launch {
-            container.recentStationsStore.state
-                .map { it.recentStations.map(Station::id) }
-                .distinctUntilChanged()
-                .collect { ids ->
+                val ids = state.recentStations.map(Station::id)
+                if (ids != lastRecentIds) {
+                    lastRecentIds = ids
                     mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_RECENT, ids.size, null)
                 }
+            }
         }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaLibrarySession?.player
+        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+            stopSelf()
+        }
+    }
 
     override fun onDestroy() {
         if (::reconnectController.isInitialized) {

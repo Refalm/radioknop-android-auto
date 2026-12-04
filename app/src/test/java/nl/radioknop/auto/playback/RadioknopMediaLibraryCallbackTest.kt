@@ -178,6 +178,21 @@ class RadioknopMediaLibraryCallbackTest {
     }
 
     @Test
+    fun onTaskRemovedStopsServiceWhenNotPlayingToSaveBattery() {
+        val controller = Robolectric.buildService(RadioknopMediaLibraryService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onTaskRemoved(Intent())
+            assertTrue(
+                "Expected idle service to stop itself when app task is swiped away",
+                org.robolectric.Shadows.shadowOf(service).isStoppedBySelf
+            )
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun onPlaybackResumptionReturnsSavedLastStationEvenIfRemovedFromCatalog() {
         val (callback, session, recentStore) = createFixture()
         val removedStation = Station(

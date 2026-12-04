@@ -30,20 +30,26 @@ object LiveRadioPlayerFactory {
 
     fun createLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
-            /* minBufferMs = */ 1_500,
+            /* minBufferMs = */ 2_500,
             /* maxBufferMs = */ 15_000,
             /* bufferForPlaybackMs = */ 1_000,
             /* bufferForPlaybackAfterRebufferMs = */ 1_500
         )
         .build()
 
-    fun createExoPlayer(context: Context): ExoPlayer {
-        val streamHttpClient = OkHttpClient.Builder()
+    fun createStreamHttpClient(baseClient: OkHttpClient = OkHttpClient()): OkHttpClient =
+        baseClient.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+
+    fun createExoPlayer(
+        context: Context,
+        baseHttpClient: OkHttpClient = OkHttpClient()
+    ): ExoPlayer {
+        val streamHttpClient = createStreamHttpClient(baseHttpClient)
 
         val dataSourceFactory = OkHttpDataSource.Factory(streamHttpClient)
             .setUserAgent("RADIOKNOP_AndroidAuto/${BuildConfig.VERSION_NAME}")

@@ -29,7 +29,7 @@ class RadioknopApiClient(
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code} fetching $apiUrl")
             }
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (body.isBlank()) {
                 throw IOException("Empty response body from $apiUrl")
             }
@@ -40,10 +40,11 @@ class RadioknopApiClient(
     companion object {
         const val DEFAULT_API_URL = "https://www.radioknop.nl/api.php"
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(15, TimeUnit.SECONDS)
-            .build()
+        fun defaultHttpClient(baseClient: OkHttpClient = OkHttpClient()): OkHttpClient =
+            baseClient.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(15, TimeUnit.SECONDS)
+                .build()
     }
 }

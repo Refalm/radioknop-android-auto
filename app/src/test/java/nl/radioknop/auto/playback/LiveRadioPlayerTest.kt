@@ -303,4 +303,19 @@ class LiveRadioPlayerTest {
         forwarding.pause()
         assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
     }
+
+    @Test
+    fun streamHttpClientSharesConnectionPoolAndDispatcherWithBaseClient() {
+        val baseClient = okhttp3.OkHttpClient()
+        val streamClient = LiveRadioPlayerFactory.createStreamHttpClient(baseClient)
+
+        assertTrue(
+            "Stream OkHttpClient must share ConnectionPool with base client to avoid duplicate thread/connection pools",
+            streamClient.connectionPool === baseClient.connectionPool
+        )
+        assertTrue(
+            "Stream OkHttpClient must share Dispatcher with base client",
+            streamClient.dispatcher === baseClient.dispatcher
+        )
+    }
 }
