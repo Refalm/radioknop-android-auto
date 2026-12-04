@@ -8,3 +8,11 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    ignore:
+      - dependency-name: "com.android.application"
+        update-types: ["version-update:semver-major"]
+    groups:
+      kotlin-and-agp:
+        patterns:
+          - "com.android.application"
+          - "org.jetbrains.kotlin*"
