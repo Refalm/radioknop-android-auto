@@ -12,6 +12,7 @@ import nl.radioknop.auto.R
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 class ArtworkContentProvider : ContentProvider() {
 
@@ -55,7 +56,7 @@ class ArtworkContentProvider : ContentProvider() {
         drawable.setBounds(0, 0, ICON_SIZE_PX, ICON_SIZE_PX)
         drawable.draw(canvas)
 
-        val tempFile = File(targetFile.parentFile, "${targetFile.name}.${Thread.currentThread().id}.tmp")
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.${tempFileSeq.incrementAndGet()}.tmp")
         try {
             FileOutputStream(tempFile).use { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
@@ -100,6 +101,7 @@ class ArtworkContentProvider : ContentProvider() {
 
         private const val ICON_SIZE_PX = 256
         private val renderLock = Any()
+        private val tempFileSeq = AtomicLong(0L)
 
         private val ICON_ALLOWLIST: Map<String, Int> = mapOf(
             KEY_LOGO to R.drawable.ic_radioknop_logo,
