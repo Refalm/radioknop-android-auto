@@ -31,9 +31,11 @@ class ArtworkContentProvider : ContentProvider() {
         val resId = ICON_ALLOWLIST[key] ?: throw FileNotFoundException("Unknown icon key: $key")
         val ctx = context ?: throw FileNotFoundException("Provider context unavailable")
 
-        val artworkDir = File(ctx.cacheDir, "artwork").apply { mkdirs() }
+        val artworkRoot = File(ctx.cacheDir, "artwork")
+        val artworkDir = File(artworkRoot, CACHE_VERSION).apply { mkdirs() }
         val pngFile = File(artworkDir, "$key.png")
         synchronized(renderLock) {
+            cleanupLegacyCacheLocked(artworkRoot)
             if (!pngFile.exists() || pngFile.length() == 0L) {
                 renderDrawableToPng(ctx, resId, pngFile)
             }
@@ -46,6 +48,16 @@ class ArtworkContentProvider : ContentProvider() {
         if (segments.size != 1) return null
         val key = segments[0]
         return if (key in ICON_ALLOWLIST) key else null
+    }
+
+    private fun cleanupLegacyCacheLocked(artworkRoot: File) {
+        if (legacyCacheCleaned) return
+        legacyCacheCleaned = true
+        artworkRoot.listFiles()?.forEach { child ->
+            if (child.name != CACHE_VERSION) {
+                child.deleteRecursively()
+            }
+        }
     }
 
     private fun renderDrawableToPng(context: android.content.Context, resId: Int, targetFile: File) {
@@ -98,9 +110,11 @@ class ArtworkContentProvider : ContentProvider() {
         const val KEY_TAB_RECENT = "tab_recent"
         const val KEY_TAB_GENRES = "tab_genres"
         const val KEY_GENRE_RADIO = "genre_radio"
+        const val CACHE_VERSION = "v2"
 
         private const val ICON_SIZE_PX = 256
         private val renderLock = Any()
+        private var legacyCacheCleaned = false
         private val tempFileSeq = AtomicLong(0L)
 
         private val ICON_ALLOWLIST: Map<String, Int> = mapOf(
