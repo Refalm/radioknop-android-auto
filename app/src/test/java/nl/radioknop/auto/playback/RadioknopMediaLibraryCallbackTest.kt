@@ -1,5 +1,6 @@
 package nl.radioknop.auto.playback
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -144,8 +145,51 @@ class RadioknopMediaLibraryCallbackTest {
 
         assertEquals(LibraryResult.RESULT_SUCCESS, result.resultCode)
         assertEquals(BrowseIds.RECENT_ROOT, result.value?.mediaId)
+        assertTrue(result.params?.isRecent == true)
         assertTrue(result.params?.extras?.getBoolean(BrowseTreeBuilder.EXTRA_SEARCH_SUPPORTED) == true)
         assertTrue(result.params?.extras?.getBoolean(BrowseTreeBuilder.EXTRA_CONTENT_STYLE_SUPPORTED) == true)
+    }
+
+    @Test
+    fun onGetChildrenHandlesLegacyUnboundedPageSizeWithoutIntegerOverflow() {
+        val (callback, session, _) = createFixture()
+
+        val firstPage = callback.onGetChildren(session, testBrowser(), BrowseIds.TAB_GENRES, 0, Int.MAX_VALUE, null).get()
+        assertEquals(LibraryResult.RESULT_SUCCESS, firstPage.resultCode)
+        assertEquals(2, firstPage.value?.size)
+
+        val outOfRangePage = callback.onGetChildren(session, testBrowser(), BrowseIds.TAB_GENRES, 2, Int.MAX_VALUE, null).get()
+        assertEquals(LibraryResult.RESULT_SUCCESS, outOfRangePage.resultCode)
+        assertTrue(outOfRangePage.value.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun mediaLibraryServiceBindsForBothAndroidAutoLegacyBrowserAndMedia3Intents() {
+        val controller = Robolectric.buildService(RadioknopMediaLibraryService::class.java).create()
+        val service = controller.get()
+        try {
+            val legacyBinder = service.onBind(Intent("android.media.browse.MediaBrowserService"))
+            val media3Binder = service.onBind(Intent(MediaLibraryService.SERVICE_INTERFACE))
+            assertTrue("Expected binder for legacy MediaBrowserService (Android Auto)", legacyBinder != null)
+            assertTrue("Expected binder for Media3 MediaLibraryService", media3Binder != null)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun onTaskRemovedStopsServiceWhenNotPlayingToSaveBattery() {
+        val controller = Robolectric.buildService(RadioknopMediaLibraryService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onTaskRemoved(Intent())
+            assertTrue(
+                "Expected idle service to stop itself when app task is swiped away",
+                org.robolectric.Shadows.shadowOf(service).isStoppedBySelf
+            )
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test

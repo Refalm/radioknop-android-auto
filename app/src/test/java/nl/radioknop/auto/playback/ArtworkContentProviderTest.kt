@@ -82,4 +82,29 @@ class ArtworkContentProviderTest {
 
         assertTrue("Expected no concurrent errors, got: $errors", errors.isEmpty())
     }
+
+    @Test
+    fun logoArtworkUsesOfficialRadioknopPaletteAndInvalidatesLegacyCache() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val legacyDir = java.io.File(context.cacheDir, "artwork").apply { mkdirs() }
+        val staleFile = java.io.File(legacyDir, "logo.png")
+        staleFile.writeBytes(byteArrayOf(1, 2, 3, 4))
+
+        val authority = "nl.radioknop.auto.artwork"
+        val info = ProviderInfo().apply { this.authority = authority }
+        val provider = Robolectric.buildContentProvider(ArtworkContentProvider::class.java)
+            .create(info)
+            .get()
+
+        val uri = ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO)
+        val bytes = provider.openFile(uri, "r").use { pfd ->
+            FileInputStream(pfd.fileDescriptor).readBytes()
+        }
+
+        // Must render fresh valid PNG instead of serving stale legacy cache bytes
+        assertTrue("Expected valid PNG larger than stale stub", bytes.size > 100)
+        assertEquals(0x89.toByte(), bytes[0])
+        assertEquals(0x50.toByte(), bytes[1])
+        assertTrue("Expected versioned cache directory", java.io.File(context.cacheDir, "artwork/${ArtworkContentProvider.CACHE_VERSION}/logo.png").exists())
+    }
 }

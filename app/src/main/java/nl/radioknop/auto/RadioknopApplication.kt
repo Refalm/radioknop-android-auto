@@ -12,6 +12,7 @@ import nl.radioknop.auto.data.StationRepository
 import nl.radioknop.auto.domain.StationCatalogParser
 import nl.radioknop.auto.domain.StationSearchEngine
 import nl.radioknop.auto.ui.MediaControllerPlaybackGateway
+import okhttp3.OkHttpClient
 
 private val Context.recentStationsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "radioknop_recent"
@@ -20,10 +21,12 @@ private val Context.recentStationsDataStore: DataStore<Preferences> by preferenc
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
+    val sharedHttpClient: OkHttpClient = OkHttpClient()
     val searchEngine = StationSearchEngine()
     val catalogParser = StationCatalogParser()
     val cacheStore = CatalogCacheStore(appContext.filesDir)
     val apiClient = RadioknopApiClient(
+        httpClient = RadioknopApiClient.defaultHttpClient(sharedHttpClient),
         userAgent = "RADIOKNOP_AndroidAuto/${BuildConfig.VERSION_NAME}"
     )
     val stationRepository = StationRepository(

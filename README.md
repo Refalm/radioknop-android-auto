@@ -35,7 +35,7 @@ De officiële, snelle en rustige Android- en Android Auto-applicatie voor [RADIO
    flatpak install flathub com.google.AndroidStudio
    ```
 
-   Installeer in Android Studio (*SDK Manager*) minimaal **Android 15 (API 35)**, **Android SDK Platform-Tools** en onder *SDK Tools* de **Android Auto Desktop Head Unit Emulator**.
+   Installeer in Android Studio (*SDK Manager*) minimaal **Android 17 (API 37)**, **Android SDK Platform-Tools** en onder *SDK Tools* de **Android Auto Desktop Head Unit Emulator**.
 
 3. **Omgevingsvariabelen in `~/.zshrc`**:
 
@@ -59,6 +59,18 @@ De officiële, snelle en rustige Android- en Android Auto-applicatie voor [RADIO
 # Release App Bundle voor Google Play bouwen
 ./gradlew bundleRelease
 ```
+
+## Android Auto dashboard-interface (bij handmatige APK-installatie)
+
+De app levert een volledige Android Auto-media-interface (*Recent*, *Genres*, zenderlijsten, spraakzoekopdrachten en stuurknoppen) via `MediaLibraryService`. Als je de APK handmatig installeert (bijvoorbeeld vanuit GitHub Releases in plaats van Google Play), verbergt Android Auto de app standaard in het auto-dashboard — audio vanaf de telefoon speelt dan wel door, maar de RADIOKNOP-interface verschijnt pas na deze stappen op je telefoon:
+
+1. Open **Instellingen → Verbonden apparaten → Verbindingsvoorkeuren → Android Auto** (of de **Android Auto**-app).
+2. Scroll naar onderen en tik **10× op Versie** om de ontwikkelaarsmodus te activeren.
+3. Open rechtsboven het menu (**⋮**) → **Ontwikkelaarsinstellingen** en schakel **Onbekende bronnen** in.
+4. Ga terug naar de Android Auto-instellingen → **Launcher aanpassen** en controleer dat **RADIOKNOP** aangevinkt staat.
+5. Herstart Android Auto (of wis de cache van de Android Auto-app) en verbind opnieuw met de auto.
+
+Bij installatie via de **Google Play Store** (inclusief Interne Testtrack) zijn deze stappen niet nodig en verschijnt RADIOKNOP automatisch op het dashboard.
 
 ## Android Auto testen op Linux (Desktop Head Unit)
 

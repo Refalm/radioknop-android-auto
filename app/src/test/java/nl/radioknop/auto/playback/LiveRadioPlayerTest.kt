@@ -4,8 +4,10 @@ import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.extractor.metadata.icy.IcyInfo
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import org.junit.Assert.assertEquals
@@ -30,6 +32,13 @@ class LiveRadioPlayerTest {
         var playSetCount = 0
         var icyTrackTitle: String? = null
         var includeStopCommand: Boolean = true
+        var timedMetadata: Metadata = Metadata(0L)
+
+        fun emitRawMetadata(metadata: Metadata) {
+            timedMetadata = metadata
+            invalidateState()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
 
         private val stationItem: MediaItem = MediaItem.Builder()
             .setMediaId("station:test1")
@@ -71,6 +80,7 @@ class LiveRadioPlayerTest {
                 .setCurrentMediaItemIndex(0)
                 .setPlaybackState(currentState)
                 .setPlayWhenReady(playWhenReadyFlag, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setTimedMetadata(timedMetadata)
                 .build()
         }
 
@@ -237,5 +247,75 @@ class LiveRadioPlayerTest {
         testScheduler.runCurrent()
 
         assertEquals(0, reconnectCalls)
+    }
+
+    @Test
+    fun rawIcyMetadataUpdatesSubtitleAndNotifiesListenersEvenWhenStaticTitleMasksPlayerMetadata() {
+        val backing = RecordingBasePlayer()
+        val forwarding = StopOnPauseForwardingPlayer(backing) {}
+
+        var observedMetadata: MediaMetadata? = null
+        var sawMetadataEvent = false
+        val listener = object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                observedMetadata = mediaMetadata
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
+                    sawMetadataEvent = true
+                }
+            }
+        }
+        forwarding.addListener(listener)
+        // Baseline: backing.mediaMetadata.title stays "NPO Radio 1" (mirrors real ExoPlayer static title override)
+        assertEquals("NPO Radio 1", forwarding.mediaMetadata.title)
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "Coldplay - Clocks", null)))
+
+        assertEquals("NPO Radio 1", forwarding.mediaMetadata.title)
+        assertEquals("Coldplay - Clocks", forwarding.mediaMetadata.subtitle)
+        assertEquals("Coldplay - Clocks", forwarding.mediaMetadata.artist)
+        assertEquals("Coldplay - Clocks", observedMetadata?.subtitle)
+        assertTrue("Expected EVENT_MEDIA_METADATA_CHANGED for MediaSession/UI sync", sawMetadataEvent)
+        forwarding.removeListener(listener)
+    }
+
+    @Test
+    fun emptyIcyMetadataAndPauseClearLiveTrackTitleBackToStationFallback() {
+        val backing = RecordingBasePlayer()
+        val forwarding = StopOnPauseForwardingPlayer(backing) {}
+
+        // Initialize SimpleBasePlayer baseline state before emitting timed metadata
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "De middagshow", null)))
+        assertEquals("De middagshow", forwarding.mediaMetadata.subtitle)
+
+        // Blank ICY update clears stale title back to station description
+        backing.emitRawMetadata(Metadata(2L, IcyInfo(ByteArray(0), " - ", null)))
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+
+        // Setting another title then pausing also clears stale track title
+        backing.emitRawMetadata(Metadata(3L, IcyInfo(ByteArray(0), "Reclameblok", null)))
+        assertEquals("Reclameblok", forwarding.mediaMetadata.subtitle)
+        forwarding.pause()
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+    }
+
+    @Test
+    fun streamHttpClientSharesConnectionPoolAndDispatcherWithBaseClient() {
+        val baseClient = okhttp3.OkHttpClient()
+        val streamClient = LiveRadioPlayerFactory.createStreamHttpClient(baseClient)
+
+        assertTrue(
+            "Stream OkHttpClient must share ConnectionPool with base client to avoid duplicate thread/connection pools",
+            streamClient.connectionPool === baseClient.connectionPool
+        )
+        assertTrue(
+            "Stream OkHttpClient must share Dispatcher with base client",
+            streamClient.dispatcher === baseClient.dispatcher
+        )
     }
 }
