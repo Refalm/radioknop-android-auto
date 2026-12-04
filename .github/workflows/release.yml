@@ -20,8 +20,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-release
+  cancel-in-progress: true
 
 jobs:
   release:
