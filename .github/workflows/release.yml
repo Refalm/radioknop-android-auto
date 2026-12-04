@@ -203,16 +203,46 @@ jobs:
 
           VERSION_DEST="s3://${S3_BUCKET}/${PREFIX}releases/${TAG}/"
           LATEST_DEST="s3://${S3_BUCKET}/${PREFIX}latest/"
+          INDEX_DEST="s3://${S3_BUCKET}/${PREFIX}index.html"
 
           aws s3 cp "${DIST_DIR}/${APK_NAME}" "${VERSION_DEST}${APK_NAME}" \
             --content-type "application/vnd.android.package-archive" \
+            --cache-control "public, max-age=31536000, immutable" \
             "${ENDPOINT_ARGS[@]}"
           aws s3 cp "${DIST_DIR}/SHA256SUMS.txt" "${VERSION_DEST}SHA256SUMS.txt" \
             --content-type "text/plain; charset=utf-8" \
+            --cache-control "public, max-age=31536000, immutable" \
             "${ENDPOINT_ARGS[@]}"
           aws s3 cp "${DIST_DIR}/${APK_NAME}" "${LATEST_DEST}radioknop-latest.apk" \
             --content-type "application/vnd.android.package-archive" \
+            --cache-control "no-cache, max-age=60" \
             "${ENDPOINT_ARGS[@]}"
           aws s3 cp "${DIST_DIR}/SHA256SUMS.txt" "${LATEST_DEST}SHA256SUMS.txt" \
             --content-type "text/plain; charset=utf-8" \
+            --cache-control "no-cache, max-age=60" \
+            "${ENDPOINT_ARGS[@]}"
+
+          PREFIX_ARGS=()
+          if [ -n "$PREFIX" ]; then
+            PREFIX_ARGS=(--prefix "$PREFIX")
+          fi
+
+          S3_LIST_FILE="$RUNNER_TEMP/s3-objects.json"
+          INDEX_FILE="$RUNNER_TEMP/index.html"
+
+          aws s3api list-objects-v2 \
+            --bucket "$S3_BUCKET" \
+            "${PREFIX_ARGS[@]}" \
+            "${ENDPOINT_ARGS[@]}" \
+            --output json > "$S3_LIST_FILE"
+
+          python3 scripts/generate_s3_index.py \
+            --input "$S3_LIST_FILE" \
+            --output "$INDEX_FILE" \
+            --prefix "$PREFIX" \
+            --latest-tag "$TAG"
+
+          aws s3 cp "$INDEX_FILE" "$INDEX_DEST" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache, max-age=60" \
             "${ENDPOINT_ARGS[@]}"
