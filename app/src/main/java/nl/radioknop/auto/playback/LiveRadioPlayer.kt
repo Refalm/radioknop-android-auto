@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -107,7 +109,26 @@ class StopOnPauseForwardingPlayer(
 ) : ForwardingPlayer(player) {
 
     private var pausedFromLive = false
+    private var liveStreamTitle: String? = null
     private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
+
+    private val streamMetadataListener = object : Player.Listener {
+        override fun onMetadata(metadata: Metadata) {
+            when (val result = StreamMetadataExtractor.extract(metadata, currentStationName())) {
+                is StreamMetadataResult.Title -> updateLiveStreamTitle(result.text)
+                StreamMetadataResult.Cleared -> updateLiveStreamTitle(null)
+                StreamMetadataResult.NoChange -> Unit
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            liveStreamTitle = null
+        }
+    }
+
+    init {
+        player.addListener(streamMetadataListener)
+    }
 
     override fun addListener(listener: Player.Listener) {
         val wrapper = object : Player.Listener {
@@ -133,6 +154,10 @@ class StopOnPauseForwardingPlayer(
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
                 listener.onMediaMetadataChanged(transformMediaMetadata(mediaMetadata))
+            }
+
+            override fun onMetadata(metadata: Metadata) {
+                listener.onMetadata(metadata)
             }
 
             override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
@@ -186,8 +211,14 @@ class StopOnPauseForwardingPlayer(
 
     override fun stop() {
         pausedFromLive = false
+        clearLiveStreamTitle(notify = true)
         onUserPauseOrStop()
         super.stop()
+    }
+
+    override fun release() {
+        super.removeListener(streamMetadataListener)
+        super.release()
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
@@ -217,16 +248,19 @@ class StopOnPauseForwardingPlayer(
 
     override fun setMediaItem(mediaItem: MediaItem) {
         pausedFromLive = false
+        liveStreamTitle = null
         super.setMediaItem(mediaItem)
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
         pausedFromLive = false
+        liveStreamTitle = null
         super.setMediaItems(mediaItems, resetPosition)
     }
 
     override fun clearMediaItems() {
         pausedFromLive = false
+        liveStreamTitle = null
         super.clearMediaItems()
     }
 
@@ -252,9 +286,39 @@ class StopOnPauseForwardingPlayer(
     private fun stopLiveToPaused() {
         onUserPauseOrStop()
         pausedFromLive = currentMediaItem != null
+        clearLiveStreamTitle(notify = true)
         // Stop backing ExoPlayer to drop the live stream buffer while presenting STATE_READY + playWhenReady=false
         // so Android Auto keeps the playback card and Play button active (PlaybackStateCompat.STATE_PAUSED).
         super.stop()
+    }
+
+    private fun currentStationName(): String? =
+        currentMediaItem?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
+
+    private fun clearLiveStreamTitle(notify: Boolean) {
+        if (liveStreamTitle == null) return
+        liveStreamTitle = null
+        if (notify) {
+            notifyListenersMetadataChanged()
+        }
+    }
+
+    private fun updateLiveStreamTitle(newTitle: String?) {
+        if (liveStreamTitle == newTitle) return
+        liveStreamTitle = newTitle
+        notifyListenersMetadataChanged()
+    }
+
+    private fun notifyListenersMetadataChanged() {
+        val transformed = getMediaMetadata()
+        val metadataEvents = Player.Events(
+            FlagSet.Builder().add(EVENT_MEDIA_METADATA_CHANGED).build()
+        )
+        val targets = synchronized(wrappedListeners) { wrappedListeners.keys.toList() }
+        for (target in targets) {
+            target.onMediaMetadataChanged(transformed)
+            target.onEvents(this, metadataEvents)
+        }
     }
 
     private fun mapPlaybackState(rawState: Int): Int =
@@ -275,9 +339,10 @@ class StopOnPauseForwardingPlayer(
     private fun transformMediaMetadata(rawMetadata: MediaMetadata): MediaMetadata {
         val stationMeta = currentMediaItem?.mediaMetadata ?: return rawMetadata
         val stationName = stationMeta.title?.toString()?.takeIf { it.isNotBlank() } ?: return rawMetadata
-        val icyTitle = rawMetadata.title?.toString()?.trim()?.takeIf { it.isNotBlank() && it != stationName }
+        val dynamicTitle = liveStreamTitle
+            ?: StreamMetadataExtractor.sanitizeStreamTitle(rawMetadata.title?.toString(), stationName)
         val fallbackSubtitle = stationMeta.subtitle?.toString()?.takeIf { it.isNotBlank() }
-        val displaySubtitle = icyTitle ?: fallbackSubtitle
+        val displaySubtitle = dynamicTitle ?: fallbackSubtitle
 
         return rawMetadata.buildUpon()
             .setTitle(stationName)
