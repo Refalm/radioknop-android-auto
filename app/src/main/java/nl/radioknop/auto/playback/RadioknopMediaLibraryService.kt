@@ -2,6 +2,8 @@ package nl.radioknop.auto.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -169,7 +171,18 @@ class RadioknopLibraryCallback(
         startPositionMs: Long
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
         val resolved = resolveAndRecordItems(mediaItems)
-        val safeStartIndex = if (resolved.isEmpty()) 0 else startIndex.coerceIn(0, resolved.lastIndex)
+        if (resolved.isEmpty()) {
+            return@future MediaSession.MediaItemsWithStartPosition(emptyList(), 0, startPositionMs)
+        }
+        val safeStartIndex = startIndex.coerceIn(0, resolved.lastIndex)
+        if (resolved.size == 1) {
+            val queueItems = buildRecentQueueItems(
+                activeItem = resolved[0],
+                recentStations = recentStore.currentState().recentStations,
+                browseTreeBuilder = browseTreeBuilder
+            )
+            return@future MediaSession.MediaItemsWithStartPosition(queueItems, 0, startPositionMs)
+        }
         MediaSession.MediaItemsWithStartPosition(resolved, safeStartIndex, startPositionMs)
     }
 
@@ -181,8 +194,13 @@ class RadioknopLibraryCallback(
         val last = state.lastPlayed
             ?: return@future MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
         val contextGenreId = (state.lastContext as? PlaybackContext.GenreContext)?.genreId
-        val item = browseTreeBuilder.buildPlayableStationItem(last, contextGenreId = contextGenreId)
-        MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L)
+        val activeItem = browseTreeBuilder.buildPlayableStationItem(last, contextGenreId = contextGenreId)
+        val queueItems = buildRecentQueueItems(
+            activeItem = activeItem,
+            recentStations = state.recentStations,
+            browseTreeBuilder = browseTreeBuilder
+        )
+        MediaSession.MediaItemsWithStartPosition(queueItems, 0, 0L)
     }
 
     override fun onSearch(
@@ -308,6 +326,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
     private val recentSkipStepper = RecentSkipStepper()
 
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var reconnectController: ReconnectController
     private lateinit var browseTreeBuilder: BrowseTreeBuilder
 
@@ -321,26 +340,41 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         )
 
         val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this, container.sharedHttpClient)
+        exoPlayer.playlistMetadata = MediaMetadata.Builder()
+            .setTitle(getString(R.string.tab_recent))
+            .build()
         reconnectController = ReconnectController(
             scope = serviceScope,
-            backoff = ReconnectBackoff(),
+            backoff = ReconnectBackoff(
+                delaysMs = listOf(1_500L, 3_000L, 6_000L, 15_000L),
+                repeatLastDelay = true
+            ),
             onReconnect = {
                 if (exoPlayer.currentMediaItem != null) {
+                    exoPlayer.seekToDefaultPosition(exoPlayer.currentMediaItemIndex)
                     exoPlayer.prepare()
                     exoPlayer.play()
                 }
             }
         )
+        registerNetworkReconnectCallback()
         val forwardingPlayer = StopOnPauseForwardingPlayer(
             player = exoPlayer,
+            connectingSubtitle = getString(R.string.status_connecting),
             onUserPauseOrStop = { reconnectController.cancelAndReset() },
+            onSelectQueueItem = { index -> selectQueueItem(index) },
             onSkipStation = { offset -> skipStation(offset) }
         )
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
                     reconnectController.cancelAndReset()
+                } else if (playbackState == Player.STATE_ENDED &&
+                    exoPlayer.playWhenReady &&
+                    exoPlayer.currentMediaItem != null
+                ) {
+                    reconnectController.scheduleReconnect()
                 }
             }
 
@@ -349,7 +383,12 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) {
+                if (!playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    exoPlayer.currentMediaItem != null
+                ) {
+                    reconnectController.scheduleReconnect()
+                } else if (!playWhenReady) {
                     reconnectController.cancelAndReset()
                 }
             }
@@ -430,6 +469,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkReconnectCallback()
         if (::reconnectController.isInitialized) {
             reconnectController.cancelAndReset()
         }
@@ -473,15 +513,96 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             reconnectController.cancelAndReset()
             val contextGenreId = (recentState.lastContext as? PlaybackContext.GenreContext)?.genreId
             container.recentStationsStore.recordPlayed(nextStation, recentState.lastContext)
+            val updatedRecent = container.recentStationsStore.currentState().recentStations
             val nextItem = browseTreeBuilder.buildPlayableStationItem(nextStation, contextGenreId = contextGenreId)
-            session.player.setMediaItem(nextItem)
+            val queueItems = buildRecentQueueItems(
+                activeItem = nextItem,
+                recentStations = updatedRecent,
+                browseTreeBuilder = browseTreeBuilder
+            )
+            session.player.setMediaItems(queueItems, /* startIndex = */ 0, /* startPositionMs = */ 0L)
             session.player.prepare()
             session.player.play()
+        }
+    }
+
+    private fun selectQueueItem(mediaItemIndex: Int) {
+        val session = mediaLibrarySession ?: return
+        val player = session.player
+        if (mediaItemIndex < 0 || mediaItemIndex >= player.mediaItemCount) return
+        if (mediaItemIndex == player.currentMediaItemIndex &&
+            player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE
+        ) {
+            return
+        }
+        val targetItem = player.getMediaItemAt(mediaItemIndex)
+        val targetStationId = BrowseIds.parseStationId(targetItem.mediaId)
+            ?: targetItem.mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_ID)
+            ?: return
+        val container = (application as RadioknopApplication).container
+        serviceScope.launch {
+            val recentState = container.recentStationsStore.currentState()
+            val station = recentState.recentStations.firstOrNull { it.id == targetStationId }
+                ?: container.stationRepository.currentCatalogOrNull()?.stationsById?.get(targetStationId)
+                ?: return@launch
+
+            recentSkipStepper.reset()
+            reconnectController.cancelAndReset()
+            container.recentStationsStore.recordPlayed(station, PlaybackContext.Recent)
+            val updatedRecent = container.recentStationsStore.currentState().recentStations
+            val activeItem = browseTreeBuilder.buildPlayableStationItem(station)
+            val queueItems = buildRecentQueueItems(
+                activeItem = activeItem,
+                recentStations = updatedRecent,
+                browseTreeBuilder = browseTreeBuilder
+            )
+            player.setMediaItems(queueItems, /* startIndex = */ 0, /* startPositionMs = */ 0L)
+            player.prepare()
+            player.play()
+        }
+    }
+
+    private fun registerNetworkReconnectCallback() {
+        val connectivityManager = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                serviceScope.launch {
+                    reconnectController.reconnectNowIfPending()
+                }
+            }
+        }
+        runCatching {
+            connectivityManager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkReconnectCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val connectivityManager = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            connectivityManager.unregisterNetworkCallback(callback)
         }
     }
 
     private fun isRecoverableNetworkError(errorCode: Int): Boolean =
         errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+}
+
+internal fun buildRecentQueueItems(
+    activeItem: MediaItem,
+    recentStations: List<Station>,
+    browseTreeBuilder: BrowseTreeBuilder
+): List<MediaItem> = buildList(recentStations.size + 1) {
+    add(activeItem)
+    for (station in recentStations) {
+        if (BrowseIds.stationId(station.id) != activeItem.mediaId) {
+            add(browseTreeBuilder.buildPlayableStationItem(station))
+        }
+    }
 }

@@ -383,4 +383,84 @@ class RadioknopMediaLibraryCallbackTest {
             // expected
         }
     }
+
+    @Test
+    fun onSetMediaItemsPopulatesQueueWithRecentStationsAndActiveStationFirst() {
+        val (callback, session, recentStore) = createFixture()
+        val jazz = Station(
+            id = stationIdFromUrl("https://stream.example.nl/jazz-fm"),
+            name = "Jazz FM",
+            description = "Klassieke jazz.",
+            streamUrl = "https://stream.example.nl/jazz-fm",
+            website = "https://jazz.example.nl",
+            genreId = "jazz"
+        )
+        val arrow = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Rock hits.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://arrow.nl",
+            genreId = "rock"
+        )
+        runBlocking {
+            recentStore.recordPlayed(jazz, PlaybackContext.Recent)
+            recentStore.recordPlayed(arrow, PlaybackContext.Recent)
+        }
+
+        // Now select Jazz FM again: queue should contain [Jazz FM, Arrow Classic Rock] starting at index 0
+        val selectedItem = MediaItem.Builder()
+            .setMediaId(BrowseIds.stationId(jazz.id))
+            .build()
+        val resolved = callback.onSetMediaItems(
+            session,
+            testBrowser(),
+            mutableListOf(selectedItem),
+            0,
+            0L
+        ).get()
+
+        assertEquals(0, resolved.startIndex)
+        assertEquals(
+            listOf("Jazz FM", "Arrow Classic Rock"),
+            resolved.mediaItems.map { it.mediaMetadata.title.toString() }
+        )
+    }
+
+    @Test
+    fun onPlaybackResumptionPopulatesQueueWithAllRecentStations() {
+        val (callback, session, recentStore) = createFixture()
+        val jazz = Station(
+            id = stationIdFromUrl("https://stream.example.nl/jazz-fm"),
+            name = "Jazz FM",
+            description = "Klassieke jazz.",
+            streamUrl = "https://stream.example.nl/jazz-fm",
+            website = "https://jazz.example.nl",
+            genreId = "jazz"
+        )
+        val arrow = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Rock hits.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://arrow.nl",
+            genreId = "rock"
+        )
+        runBlocking {
+            recentStore.recordPlayed(jazz, PlaybackContext.Recent)
+            recentStore.recordPlayed(arrow, PlaybackContext.GenreContext("rock"))
+        }
+
+        val resumed = callback.onPlaybackResumption(session, testBrowser()).get()
+
+        assertEquals(0, resumed.startIndex)
+        assertEquals(
+            listOf("Arrow Classic Rock", "Jazz FM"),
+            resumed.mediaItems.map { it.mediaMetadata.title.toString() }
+        )
+        assertEquals(
+            "rock",
+            resumed.mediaItems.first().mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_CONTEXT_GENRE_ID)
+        )
+    }
 }
