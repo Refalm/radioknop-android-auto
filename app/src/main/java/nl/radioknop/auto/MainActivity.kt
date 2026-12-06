@@ -22,7 +22,8 @@ class MainActivity : ComponentActivity() {
             repository = appContainer.stationRepository,
             recentStore = appContainer.recentStationsStore,
             searchEngine = appContainer.searchEngine,
-            playbackGateway = appContainer.playbackGateway
+            playbackGateway = appContainer.playbackGateway,
+            onRegisterStations = appContainer.faviconHostRegistry::registerStations
         )
     }
 
@@ -50,7 +51,8 @@ class MainActivity : ComponentActivity() {
                     onTogglePlayStop = viewModel::onTogglePlayStop,
                     onSkipPrevious = viewModel::onSkipPrevious,
                     onSkipNext = viewModel::onSkipNext,
-                    onRetry = viewModel::onRetryCatalogLoad
+                    onRetry = viewModel::onRetryCatalogLoad,
+                    faviconRepository = appContainer.stationFaviconRepository
                 )
             }
         }

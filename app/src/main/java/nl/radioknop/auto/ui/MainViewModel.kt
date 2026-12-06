@@ -2,6 +2,7 @@ package nl.radioknop.auto.ui
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -37,7 +38,8 @@ data class PlaybackUiState(
     val liveTrackTitle: String? = null,
     val isPlaying: Boolean = false,
     val isConnecting: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val artworkUri: Uri? = null
 )
 
 interface PlaybackGateway {
@@ -64,7 +66,8 @@ class MainViewModel(
     private val repository: StationRepository,
     private val recentStore: RecentStationsStore,
     private val searchEngine: StationSearchEngine,
-    private val playbackGateway: PlaybackGateway
+    private val playbackGateway: PlaybackGateway,
+    private val onRegisterStations: (Iterable<Station>) -> Unit = {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -73,6 +76,8 @@ class MainViewModel(
     private var hasAttemptedColdStartResume = false
     private var userStoppedManually = false
     private var lastPlaybackContext: PlaybackContext = PlaybackContext.Recent
+    private var lastRegisteredCatalogStations: List<Station> = emptyList()
+    private var lastRegisteredRecentStations: List<Station> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -89,6 +94,18 @@ class MainViewModel(
             }.collect { (catalogState, recentState, playback) ->
                 lastPlaybackContext = recentState.lastContext
                 val catalog = (catalogState as? CatalogState.Ready)?.catalog ?: StationCatalog.EMPTY
+                if (catalog.uniqueStations.isNotEmpty() &&
+                    catalog.uniqueStations != lastRegisteredCatalogStations
+                ) {
+                    lastRegisteredCatalogStations = catalog.uniqueStations
+                    onRegisterStations(catalog.uniqueStations)
+                }
+                if (recentState.recentStations.isNotEmpty() &&
+                    recentState.recentStations != lastRegisteredRecentStations
+                ) {
+                    lastRegisteredRecentStations = recentState.recentStations
+                    onRegisterStations(recentState.recentStations)
+                }
                 _uiState.update { current ->
                     val results = if (current.isSearchOpen && current.searchQuery.isNotBlank()) {
                         searchEngine.search(catalog, current.searchQuery)
@@ -205,11 +222,12 @@ class MainViewModel(
         private val repository: StationRepository,
         private val recentStore: RecentStationsStore,
         private val searchEngine: StationSearchEngine,
-        private val playbackGateway: PlaybackGateway
+        private val playbackGateway: PlaybackGateway,
+        private val onRegisterStations: (Iterable<Station>) -> Unit = {}
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MainViewModel(repository, recentStore, searchEngine, playbackGateway) as T
+            MainViewModel(repository, recentStore, searchEngine, playbackGateway, onRegisterStations) as T
     }
 }
 
@@ -284,6 +302,7 @@ class MediaControllerPlaybackGateway(
             it.copy(
                 activeStation = station,
                 liveTrackTitle = null,
+                artworkUri = null,
                 isConnecting = true,
                 errorMessage = null
             )
@@ -335,7 +354,17 @@ class MediaControllerPlaybackGateway(
 
     private fun syncFromPlayer(player: Player) {
         val currentItem = player.currentMediaItem
-        val station = currentItem?.let { itemToStation(it) } ?: _playbackState.value.activeStation
+        val prevStation = _playbackState.value.activeStation
+        val parsedStation = currentItem?.let { itemToStation(it) }
+        val station = if (parsedStation != null &&
+            parsedStation.website.isBlank() &&
+            prevStation?.id == parsedStation.id &&
+            prevStation.website.isNotBlank()
+        ) {
+            parsedStation.copy(website = prevStation.website)
+        } else {
+            parsedStation ?: prevStation
+        }
         val meta = player.mediaMetadata
         val subtitle = extractLiveTrackTitle(station, meta)
         val isConnecting = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
@@ -346,6 +375,7 @@ class MediaControllerPlaybackGateway(
             prev.copy(
                 activeStation = station,
                 liveTrackTitle = subtitle,
+                artworkUri = meta.artworkUri,
                 isPlaying = isPlaying,
                 isConnecting = isConnecting,
                 errorMessage = if (clearError) null else prev.errorMessage
@@ -377,13 +407,14 @@ class MediaControllerPlaybackGateway(
             ?: BrowseIds.parseStationId(item.mediaId)
             ?: stationIdFromUrl(url)
         val genreId = extras?.getString(BrowseTreeBuilder.EXTRA_STATION_GENRE_ID).orEmpty()
+        val website = extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE).orEmpty()
         val description = item.mediaMetadata.subtitle?.toString().orEmpty()
         return Station(
             id = id,
             name = name,
             description = description,
             streamUrl = url,
-            website = "",
+            website = website,
             genreId = genreId
         )
     }

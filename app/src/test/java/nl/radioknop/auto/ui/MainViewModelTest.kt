@@ -1,5 +1,6 @@
 package nl.radioknop.auto.ui
 
+import android.net.Uri
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,9 +30,12 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
 class MainViewModelTest {
 
     @get:Rule
@@ -311,5 +315,110 @@ class MainViewModelTest {
 
         assertEquals(2, gateway.playedCalls.size)
         assertEquals(PlaybackContext.GenreContext("rock"), gateway.playedCalls.last().second)
+    }
+
+    @Test
+    fun exposesArtworkUriFromPlaybackGatewayAndPreservesColdStartWebsite() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "artwork_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val saved = Station(
+            id = stationIdFromUrl("https://stream.example.nl/1fm"),
+            name = "1.FM",
+            description = "Hits.",
+            streamUrl = "https://stream.example.nl/1fm",
+            website = "https://www.1.fm",
+            genreId = "rock"
+        )
+        recentStore.recordPlayed(saved, PlaybackContext.Recent)
+
+        val playbackFlow = MutableStateFlow(PlaybackUiState())
+        val gateway = object : PlaybackGateway {
+            override val playbackState: StateFlow<PlaybackUiState> = playbackFlow.asStateFlow()
+            override fun playStation(station: Station, context: PlaybackContext) {
+                // Keep playbackState.activeStation null until MediaController connects
+            }
+            override fun togglePlayStop() {}
+            override fun stop() {}
+            override fun skipNext() {}
+            override fun skipPrevious() {}
+        }
+
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+
+        // Cold start before playback connects: activeStation comes from recentStore.lastPlayed
+        assertEquals("https://www.1.fm", viewModel.uiState.value.playback.activeStation?.website)
+        assertNull(viewModel.uiState.value.playback.artworkUri)
+
+        // When PlaybackGateway emits live track artworkUri, MainViewModel exposes it unchanged
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"a".repeat(32)}")
+        playbackFlow.value = PlaybackUiState(
+            activeStation = saved,
+            liveTrackTitle = "Queen - Radio Ga Ga",
+            isPlaying = true,
+            artworkUri = trackUri
+        )
+        advanceUntilIdle()
+
+        assertEquals(trackUri, viewModel.uiState.value.playback.artworkUri)
+        assertEquals("Queen - Radio Ga Ga", viewModel.uiState.value.playback.liveTrackTitle)
+    }
+
+    @Test
+    fun registersCatalogAndRecentStationsViaCallback() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "register_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val recentStation = Station(
+            id = stationIdFromUrl("https://stream.example.nl/recent-only"),
+            name = "Recent Only",
+            description = "Uit historie.",
+            streamUrl = "https://stream.example.nl/recent-only",
+            website = "https://www.recent-only.nl",
+            genreId = "pop"
+        )
+        recentStore.recordPlayed(recentStation, PlaybackContext.Recent)
+
+        val catalogJsonWithWebsite = """
+            {
+              "rock": [
+                {
+                  "name": "1.FM",
+                  "description": "Rock hits.",
+                  "url": "https://stream.example.nl/1fm",
+                  "website": "https://www.1.fm"
+                }
+              ]
+            }
+        """.trimIndent()
+        val repo = StationRepository(
+            api = object : RadioknopApi {
+                override suspend fun fetchCatalogJson(): String = catalogJsonWithWebsite
+            },
+            cacheStore = CatalogCacheStore(tempFolder.newFolder()),
+            parser = StationCatalogParser(),
+            ioDispatcher = testDispatcher
+        )
+
+        val registeredWebsites = mutableSetOf<String>()
+        MainViewModel(
+            repository = repo,
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = FakePlaybackGateway(),
+            onRegisterStations = { stations ->
+                stations.mapTo(registeredWebsites) { it.website }
+            }
+        )
+        advanceUntilIdle()
+
+        assertTrue(registeredWebsites.contains("https://www.1.fm"))
+        assertTrue(registeredWebsites.contains("https://www.recent-only.nl"))
     }
 }

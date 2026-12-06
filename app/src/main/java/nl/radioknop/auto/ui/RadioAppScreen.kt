@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import nl.radioknop.auto.R
+import nl.radioknop.auto.artwork.StationFaviconRepository
 import nl.radioknop.auto.data.CatalogState
 import nl.radioknop.auto.domain.Genre
 import nl.radioknop.auto.domain.PlaybackContext
@@ -84,7 +85,8 @@ fun RadioAppScreen(
     onTogglePlayStop: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    faviconRepository: StationFaviconRepository? = null
 ) {
     val catalog = (uiState.catalogState as? CatalogState.Ready)?.catalog
     val selectedGenre = uiState.selectedGenreId?.let { catalog?.genreById(it) }
@@ -107,6 +109,7 @@ fun RadioAppScreen(
                 NowPlayingBar(
                     playback = uiState.playback,
                     station = activeStation,
+                    faviconRepository = faviconRepository,
                     onTogglePlayStop = onTogglePlayStop,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext
@@ -126,6 +129,7 @@ fun RadioAppScreen(
                         results = uiState.searchResults,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
+                        faviconRepository = faviconRepository,
                         onSelectStation = { station ->
                             onSelectStation(station, PlaybackContext.Recent)
                         }
@@ -154,6 +158,7 @@ fun RadioAppScreen(
                         genre = selectedGenre,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
+                        faviconRepository = faviconRepository,
                         onSelectStation = { station ->
                             onSelectStation(station, PlaybackContext.GenreContext(selectedGenre.id))
                         }
@@ -168,6 +173,7 @@ fun RadioAppScreen(
                         isCatalogError = uiState.catalogState is CatalogState.Error,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
+                        faviconRepository = faviconRepository,
                         onSelectRecentStation = { station ->
                             onSelectStation(station, PlaybackContext.Recent)
                         },
@@ -293,6 +299,7 @@ private fun HomeBrowseList(
     isCatalogError: Boolean,
     activeStationId: String?,
     isPlaying: Boolean,
+    faviconRepository: StationFaviconRepository?,
     onSelectRecentStation: (Station) -> Unit,
     onToggleShowAllRecent: () -> Unit,
     onSelectGenre: (String) -> Unit,
@@ -313,6 +320,7 @@ private fun HomeBrowseList(
                     station = station,
                     isActive = station.id == activeStationId,
                     isPlaying = station.id == activeStationId && isPlaying,
+                    faviconRepository = faviconRepository,
                     onClick = { onSelectRecentStation(station) }
                 )
             }
@@ -378,6 +386,7 @@ private fun GenreStationsList(
     genre: Genre,
     activeStationId: String?,
     isPlaying: Boolean,
+    faviconRepository: StationFaviconRepository?,
     onSelectStation: (Station) -> Unit
 ) {
     LazyColumn(
@@ -389,6 +398,7 @@ private fun GenreStationsList(
                 station = station,
                 isActive = station.id == activeStationId,
                 isPlaying = station.id == activeStationId && isPlaying,
+                faviconRepository = faviconRepository,
                 onClick = { onSelectStation(station) }
             )
         }
@@ -401,6 +411,7 @@ private fun SearchResultsList(
     results: List<Station>,
     activeStationId: String?,
     isPlaying: Boolean,
+    faviconRepository: StationFaviconRepository?,
     onSelectStation: (Station) -> Unit
 ) {
     if (query.isBlank()) {
@@ -444,6 +455,7 @@ private fun SearchResultsList(
                 station = station,
                 isActive = station.id == activeStationId,
                 isPlaying = station.id == activeStationId && isPlaying,
+                faviconRepository = faviconRepository,
                 onClick = { onSelectStation(station) }
             )
         }
@@ -468,6 +480,7 @@ private fun StationRow(
     station: Station,
     isActive: Boolean,
     isPlaying: Boolean,
+    faviconRepository: StationFaviconRepository?,
     onClick: () -> Unit
 ) {
     val backgroundColor = if (isActive) {
@@ -489,11 +502,12 @@ private fun StationRow(
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = if (isPlaying) Icons.Filled.Radio else Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
+        StationFaviconImage(
+            website = station.website,
+            faviconRepository = faviconRepository,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(8.dp))
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -514,6 +528,15 @@ private fun StationRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (isPlaying) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                imageVector = Icons.Filled.Radio,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -552,6 +575,7 @@ private fun GenreRow(
 private fun NowPlayingBar(
     playback: PlaybackUiState,
     station: Station,
+    faviconRepository: StationFaviconRepository?,
     onTogglePlayStop: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit
@@ -583,10 +607,19 @@ private fun NowPlayingBar(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                PreviewCoverImage(
+                    artworkUri = playback.artworkUri,
+                    fallbackWebsite = station.website,
+                    faviconRepository = faviconRepository,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 4.dp, end = 8.dp)
+                        .padding(end = 8.dp)
                 ) {
                     Text(
                         text = station.name,
