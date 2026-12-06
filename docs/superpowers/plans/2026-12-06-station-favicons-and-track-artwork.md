@@ -61,12 +61,14 @@
 ### Task 1: Domain Host Normalization & Track Artwork Query/Matcher
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/domain/FaviconHostNormalizer.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/domain/TrackArtworkQuery.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/domain/FaviconHostNormalizerTest.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/domain/TrackArtworkQueryTest.kt`
 
 **Interfaces:**
+
 - Consumes: `kotlinx.serialization.json.Json` (existing dependency), standard `java.net.URI` and `java.security.MessageDigest`.
 - Produces:
   - `data class NormalizedHost(val host: String, val hash: String)`
@@ -219,11 +221,13 @@ Expected: FAIL with unresolved references (`FaviconHostNormalizer`, `TrackQueryP
 - [ ] **Step 3: Implement `FaviconHostNormalizer.kt` and `TrackArtworkQuery.kt`**
 
 In `app/src/main/java/nl/radioknop/auto/domain/FaviconHostNormalizer.kt`:
+
 - Parse `rawWebsite` (prepend `https://` when no `://` is present; reject non-http/https schemes such as `javascript:`).
 - Extract `URI.host?.lowercase(Locale.ROOT)?.trimEnd('.')`, reject blank, `localhost`, IPv4/IPv6 literals, hosts without a dot, or characters outside `[a-z0-9.-]`.
 - `hashForHost` computes lowercase SHA-256 and takes the first 32 hex chars (`digest.take(16)` formatted `%02x`). `isValidHash` validates `^[0-9a-f]{32}$`.
 
 In `app/src/main/java/nl/radioknop/auto/domain/TrackArtworkQuery.kt`:
+
 - `TrackQueryParser.parse(rawTitle, stationName)`: split on first `" - "`, `" – "`, `" — "`, or `" | "`; reject if either side has fewer than 2 alphanumeric chars, matches `stationName` (case-insensitive), contains URL/email markers (`http://`, `https://`, `www.`, `@`), or contains blocked non-track words (`reclame`, `commercial`, `advertentie`, `nieuws`, `news`, `verkeer`, `traffic`, `weerbericht`, `jingle`, `station id`, `unknown`, `onbekend`) as whole words.
 - Strip trailing parenthesized/bracketed radio tags (e.g., `(Radio Edit)`, `[Live]`, `(Remix)`, `(Explicit)`, `(Remastered...)`) from the title, normalize whitespace, and compute `cacheHash = SHA-256("${normalizeKey(artist)}|${normalizeKey(title)}")` (first 32 lowercase hex chars).
 - `TrackArtworkMatcher`: parse JSON with `Json { ignoreUnknownKeys = true; isLenient = true }.parseToJsonElement(...)` (no `@Serializable` DTOs needed). Require both `artist` and `title` to pass normalized token overlap (at least half of query tokens ≥2 chars present in candidate, with minimum 1 matching token per field), strictly require `https://` URLs, and replace `\d+x\d+bb` with `512x512bb` for iTunes.
@@ -248,12 +252,14 @@ git commit -m "feat(artwork): add favicon host normalizer and track query matche
 ### Task 2: Bounded HTTPS Fetcher, Safe Image Processor & Favicon Host Registry
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/artwork/ArtworkHttpClient.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/artwork/ArtworkImageProcessor.kt`
 - Create: `app/src/main/java/nl/radioknop/auto/artwork/FaviconHostRegistry.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/artwork/ArtworkInfrastructureTest.kt`
 
 **Interfaces:**
+
 - Consumes: `FaviconHostNormalizer`, `NormalizedHost`, `Station`, `StationCatalog` from `nl.radioknop.auto.domain`; `OkHttpClient`.
 - Produces:
   - `interface ArtworkHttpFetcher { suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? }`
@@ -449,10 +455,12 @@ git commit -m "feat(artwork): add HTTPS fetcher, safe image processor, and host 
 ### Task 3: `StationFaviconRepository` (Google → DuckDuckGo, 180d/24h Cache, Deduplication)
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/artwork/StationFaviconRepository.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/artwork/StationFaviconRepositoryTest.kt`
 
 **Interfaces:**
+
 - Consumes: `ArtworkHttpFetcher`, `ArtworkImageProcessor`, `FaviconHostRegistry`, `FaviconHostNormalizer`.
 - Produces:
   - `class StationFaviconRepository(cacheDir: File, registry: FaviconHostRegistry, fetcher: ArtworkHttpFetcher, clockMillis: () -> Long = System::currentTimeMillis, ioDispatcher: CoroutineDispatcher = Dispatchers.IO)`
@@ -645,10 +653,12 @@ git commit -m "feat(artwork): add StationFaviconRepository with 180d cache and d
 ### Task 4: `TrackArtworkRepository` (iTunes → Deezer, 512px Storage, 7d/50MB Cache)
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/artwork/TrackArtworkRepository.kt`
 - Test: `app/src/test/java/nl/radioknop/auto/artwork/TrackArtworkRepositoryTest.kt`
 
 **Interfaces:**
+
 - Consumes: `TrackQuery`, `TrackQueryParser`, `TrackArtworkMatcher`, `ArtworkHttpFetcher`, `ArtworkImageProcessor`.
 - Produces:
   - `class TrackArtworkRepository(cacheDir: File, fetcher: ArtworkHttpFetcher, clockMillis: () -> Long = System::currentTimeMillis, ioDispatcher: CoroutineDispatcher = Dispatchers.IO)`
@@ -789,6 +799,7 @@ git commit -m "feat(artwork): add TrackArtworkRepository with iTunes and Deezer 
 ### Task 5: `ArtworkContentProvider` & `BrowseTreeBuilder` Integration
 
 **Files:**
+
 - Modify: `app/src/main/java/nl/radioknop/auto/playback/ArtworkContentProvider.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/playback/BrowseTreeBuilder.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/RadioknopApplication.kt`
@@ -796,6 +807,7 @@ git commit -m "feat(artwork): add TrackArtworkRepository with iTunes and Deezer 
 - Modify: `app/src/test/java/nl/radioknop/auto/playback/BrowseTreeBuilderTest.kt`
 
 **Interfaces:**
+
 - Consumes: `FaviconHostNormalizer`, `FaviconHostRegistry`, `StationFaviconRepository`, `TrackArtworkRepository`.
 - Produces:
   - `ArtworkContentProvider.uriForFavicon(authority: String, hostHash: String): Uri` → `content://<authority>/favicon/<hostHash>`
@@ -806,6 +818,7 @@ git commit -m "feat(artwork): add TrackArtworkRepository with iTunes and Deezer 
 - [ ] **Step 1: Add failing tests in `ArtworkContentProviderTest.kt` and `BrowseTreeBuilderTest.kt`**
 
 Add to `ArtworkContentProviderTest.kt`:
+
 - `servesCachedFaviconAndTrackArtworkAndFallsBackToLogoWithoutNetworkForUnknownOrEvictedHashes`:
   - `getType` returns `"image/png"` for `/favicon/<validHash>` and `"image/jpeg"` when `cacheDir/artwork/tracks/v1/<validHash>.jpg` exists (or `"image/png"` when falling back to `KEY_LOGO`).
   - When `cacheDir/artwork/tracks/v1/<hash>.jpg` exists, `openFile` returns its exact bytes.
@@ -815,6 +828,7 @@ Add to `ArtworkContentProviderTest.kt`:
   - When `mode != "r"` (e.g. `"w"`), `openFile` throws `FileNotFoundException`.
 
 Add to `BrowseTreeBuilderTest.kt`:
+
 - `playableStationItemUsesFaviconUriWhenWebsiteValidAndFallsBackToLogoOtherwise`:
   - Station with `website = "https://nporadio1.nl"` gets `artworkUri == ArtworkContentProvider.uriForFavicon(authority, FaviconHostNormalizer.hashForHost("nporadio1.nl"))` and `extras.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE) == "https://nporadio1.nl"`.
   - Station with blank or invalid `website = ""` gets `artworkUri == ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO)`.
@@ -859,6 +873,7 @@ git commit -m "feat(auto): serve allowlisted favicons and cached track artwork v
 ### Task 6: Live Track Artwork Lifecycle (`TrackArtworkCoordinator`, `StopOnPauseForwardingPlayer`, `RadioknopMediaLibraryService`)
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/playback/TrackArtworkCoordinator.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/playback/LiveRadioPlayer.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/playback/RadioknopMediaLibraryService.kt`
@@ -866,6 +881,7 @@ git commit -m "feat(auto): serve allowlisted favicons and cached track artwork v
 - Modify: `app/src/test/java/nl/radioknop/auto/playback/LiveRadioPlayerTest.kt`
 
 **Interfaces:**
+
 - Consumes: `TrackArtworkRepository`, `ArtworkContentProvider.uriForTrack`, `FaviconHostRegistry`, `BrowseTreeBuilder.EXTRA_STATION_WEBSITE`.
 - Produces:
   - `class TrackArtworkCoordinator(scope: CoroutineScope, artworkAuthority: String, resolveHash: suspend (rawTitle: String, stationName: String?) -> String?, onArtworkChanged: (Uri?) -> Unit)`
@@ -933,6 +949,7 @@ class TrackArtworkCoordinatorTest {
 ```
 
 Add to `LiveRadioPlayerTest.kt`:
+
 - `activeTrackArtworkOverridesStationFaviconAndClearsOnStopPauseConnectingOrStationChange`:
   - Station item has `artworkUri = content://nl.radioknop.auto.artwork/favicon/<hash>`.
   - Calling `setActiveTrackArtworkUri(trackUri)` updates `forwardingPlayer.mediaMetadata.artworkUri == trackUri` and triggers `onMediaMetadataChanged`.
@@ -980,6 +997,7 @@ git commit -m "feat(playback): coordinate live track artwork updates with cancel
 ### Task 7: Phone UI — Station Favicons in Lists & Cover Thumbnail in `NowPlayingBar`
 
 **Files:**
+
 - Create: `app/src/main/java/nl/radioknop/auto/ui/ArtworkBitmapLoader.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/ui/MainViewModel.kt`
 - Modify: `app/src/main/java/nl/radioknop/auto/ui/RadioAppScreen.kt`
@@ -987,6 +1005,7 @@ git commit -m "feat(playback): coordinate live track artwork updates with cancel
 - Modify: `app/src/test/java/nl/radioknop/auto/ui/MainViewModelTest.kt`
 
 **Interfaces:**
+
 - Consumes: `StationFaviconRepository.loadFaviconBitmap`, `StationFaviconRepository.getMemoryBitmap`, `FaviconHostNormalizer`, `BrowseTreeBuilder.EXTRA_STATION_WEBSITE`.
 - Produces:
   - `PlaybackUiState(..., val artworkUri: Uri? = null)`
@@ -996,6 +1015,7 @@ git commit -m "feat(playback): coordinate live track artwork updates with cancel
 - [ ] **Step 1: Add failing test in `MainViewModelTest.kt` for `artworkUri` propagation and `website` preservation**
 
 Read `app/src/test/java/nl/radioknop/auto/ui/MainViewModelTest.kt` to follow its existing test harness, then add a test verifying:
+
 - When `PlaybackGateway` emits `PlaybackUiState(activeStation = station, liveTrackTitle = "Queen - Radio Ga Ga", artworkUri = Uri.parse("content://nl.radioknop.auto.artwork/track/..."))`, `MainViewModel.uiState.value.playback.artworkUri` exposes that URI unchanged.
 - When `playback.activeStation` is `null` (cold start before playback) and `recentState.lastPlayed` has `website = "https://www.1.fm"`, `uiState.value.playback.activeStation?.website` is `"https://www.1.fm"`.
 
@@ -1039,15 +1059,18 @@ git commit -m "feat(ui): display station favicons in lists and live cover in Now
 ### Task 8: Privacy Policy Update & Full Verification Pass
 
 **Files:**
+
 - Modify: `PRIVACY.md`
 
 **Interfaces:**
+
 - Consumes: All tasks 1–7.
 - Produces: Updated `PRIVACY.md` matching the spec and verified full test + debug build.
 
 - [ ] **Step 1: Update `PRIVACY.md`**
 
 Update `PRIVACY.md`:
+
 - Under **Local Storage on Your Device**, add a third bullet explaining that downloaded station favicons and song album covers are stored temporarily in the local app cache on the device (and removed when cache/storage is cleared or the app is uninstalled).
 - Under **Network Connections**, document HTTPS connections to:
   - Google (`www.google.com`) and, as a fallback, DuckDuckGo (`icons.duckduckgo.com`) with only the public website domain of a radio station to fetch its station icon.
