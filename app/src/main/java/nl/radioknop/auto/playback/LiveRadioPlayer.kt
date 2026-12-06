@@ -136,13 +136,17 @@ class StopOnPauseForwardingPlayer(
     private var pausedFromLive = false
     private var connectingAfterError = false
     private var liveStreamTitle: String? = null
+    private var fallbackStreamTitle: String? = null
     private var activeTrackArtworkUri: Uri? = null
     private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
 
     private val streamMetadataListener = object : Player.Listener {
         override fun onMetadata(metadata: Metadata) {
             when (val result = StreamMetadataExtractor.extract(metadata, currentStationName())) {
-                is StreamMetadataResult.Title -> updateLiveStreamTitle(result.text)
+                is StreamMetadataResult.Title -> {
+                    if (connectingAfterError || !player.playWhenReady) return
+                    updateLiveStreamTitle(result.text)
+                }
                 StreamMetadataResult.Cleared -> updateLiveStreamTitle(null)
                 StreamMetadataResult.NoChange -> Unit
             }
@@ -154,11 +158,17 @@ class StopOnPauseForwardingPlayer(
                     mediaMetadata.title?.toString(),
                     currentStationName()
                 )
-                if (fallbackTitle == null && activeTrackArtworkUri != null) {
-                    activeTrackArtworkUri = null
-                    notifyListenersMetadataChanged()
+                val titleChanged = fallbackStreamTitle != fallbackTitle
+                val clearedTrackArtwork = fallbackTitle == null && activeTrackArtworkUri != null
+                if (titleChanged || clearedTrackArtwork) {
+                    val hadTrackArtwork = activeTrackArtworkUri != null
+                    fallbackStreamTitle = fallbackTitle
+                    if (hadTrackArtwork) {
+                        activeTrackArtworkUri = null
+                        notifyListenersMetadataChanged()
+                    }
+                    onLiveTrackChanged(currentStationId(), currentStationName(), fallbackTitle)
                 }
-                onLiveTrackChanged(currentStationId(), currentStationName(), fallbackTitle)
             }
         }
 
@@ -177,8 +187,12 @@ class StopOnPauseForwardingPlayer(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady && reason == PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
-                enterConnectingState(force = true)
+            if (!playWhenReady) {
+                if (reason == PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    enterConnectingState(force = true)
+                } else if (clearLiveTrackState()) {
+                    notifyListenersMetadataChanged()
+                }
             }
         }
 
@@ -461,8 +475,11 @@ class StopOnPauseForwardingPlayer(
         currentMediaItem?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
 
     private fun clearLiveTrackState(): Boolean {
-        val hadVisualState = liveStreamTitle != null || activeTrackArtworkUri != null
+        val hadVisualState = liveStreamTitle != null ||
+            fallbackStreamTitle != null ||
+            activeTrackArtworkUri != null
         liveStreamTitle = null
+        fallbackStreamTitle = null
         activeTrackArtworkUri = null
         onLiveTrackChanged(currentStationId(), currentStationName(), null)
         return hadVisualState
@@ -478,6 +495,7 @@ class StopOnPauseForwardingPlayer(
         }
         val hadTrackArtwork = activeTrackArtworkUri != null
         liveStreamTitle = null
+        fallbackStreamTitle = null
         activeTrackArtworkUri = null
         applyChange()
         onLiveTrackChanged(currentStationId(), currentStationName(), null)
@@ -487,15 +505,18 @@ class StopOnPauseForwardingPlayer(
     }
 
     private fun updateLiveStreamTitle(newTitle: String?) {
+        val previousEffectiveTitle = liveStreamTitle ?: fallbackStreamTitle
         val titleChanged = liveStreamTitle != newTitle
+        val effectiveTitleChanged = previousEffectiveTitle != newTitle
         val clearedTrackArtwork = newTitle == null && activeTrackArtworkUri != null
-        if (!titleChanged && newTitle != null) return
+        if (!titleChanged && newTitle != null && fallbackStreamTitle == null) return
         liveStreamTitle = newTitle
-        if (titleChanged || newTitle == null) {
+        fallbackStreamTitle = null
+        if (effectiveTitleChanged || newTitle == null) {
             activeTrackArtworkUri = null
         }
         onLiveTrackChanged(currentStationId(), currentStationName(), newTitle)
-        if (titleChanged || clearedTrackArtwork) {
+        if (effectiveTitleChanged || clearedTrackArtwork) {
             notifyListenersMetadataChanged()
         }
     }

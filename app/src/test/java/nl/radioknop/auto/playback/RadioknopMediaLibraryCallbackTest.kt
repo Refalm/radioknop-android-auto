@@ -18,10 +18,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import nl.radioknop.auto.artwork.FaviconHostRegistry
 import nl.radioknop.auto.data.CatalogCacheStore
 import nl.radioknop.auto.data.RadioknopApi
 import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
+import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.PlaybackContext
 import nl.radioknop.auto.domain.Station
 import nl.radioknop.auto.domain.StationCatalogParser
@@ -93,7 +95,9 @@ class RadioknopMediaLibraryCallbackTest {
         }
     """.trimIndent()
 
-    private fun createFixture(): Triple<RadioknopLibraryCallback, MediaLibraryService.MediaLibrarySession, RecentStationsStore> {
+    private fun createFixture(
+        faviconHostRegistry: FaviconHostRegistry = FaviconHostRegistry()
+    ): Triple<RadioknopLibraryCallback, MediaLibraryService.MediaLibrarySession, RecentStationsStore> {
         val repo = StationRepository(
             api = object : RadioknopApi {
                 override suspend fun fetchCatalogJson(): String = sampleApiJson
@@ -116,7 +120,8 @@ class RadioknopMediaLibraryCallbackTest {
             recentStore = recentStore,
             searchEngine = StationSearchEngine(),
             browseTreeBuilder = browseTreeBuilder,
-            scope = testScope
+            scope = testScope,
+            faviconHostRegistry = faviconHostRegistry
         )
         val service = Robolectric.setupService(StubMediaLibraryService::class.java)
         val session = MediaLibraryService.MediaLibrarySession.Builder(service, MinimalPlayer(), callback)
@@ -462,5 +467,77 @@ class RadioknopMediaLibraryCallbackTest {
             "rock",
             resumed.mediaItems.first().mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_CONTEXT_GENRE_ID)
         )
+    }
+
+    @Test
+    fun extractStationFromItemPreservesWebsiteAndRegistersFaviconHost() {
+        val registry = FaviconHostRegistry()
+        val (callback, session, _) = createFixture(faviconHostRegistry = registry)
+        val extras = Bundle().apply {
+            putString(BrowseTreeBuilder.EXTRA_STATION_URL, "https://stream.example.nl/custom")
+            putString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE, "https://www.custom-radio.nl/home")
+            putString(BrowseTreeBuilder.EXTRA_STATION_GENRE_ID, "jazz")
+        }
+        val customItem = MediaItem.Builder()
+            .setMediaId("station:custom-id")
+            .setMediaMetadata(
+                androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle("Custom Radio")
+                    .setSubtitle("Custom stream.")
+                    .setExtras(extras)
+                    .build()
+            )
+            .build()
+
+        val resolved = callback.onAddMediaItems(session, testBrowser(), mutableListOf(customItem)).get()
+        assertEquals(1, resolved.size)
+        val resultExtras = resolved.first().mediaMetadata.extras
+        assertEquals(
+            "https://www.custom-radio.nl/home",
+            resultExtras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE)
+        )
+        val expectedHost = checkNotNull(FaviconHostNormalizer.normalize("https://www.custom-radio.nl/home"))
+        assertEquals(
+            ArtworkContentProvider.uriForFavicon("nl.radioknop.auto.artwork", expectedHost.hash),
+            resolved.first().mediaMetadata.artworkUri
+        )
+        assertEquals("www.custom-radio.nl", registry.hostForHash(expectedHost.hash))
+    }
+
+    @Test
+    fun onPlaybackResumptionAndRecentChildrenRegisterStationsInFaviconHostRegistry() {
+        val registryForResumption = FaviconHostRegistry()
+        val (callback1, session1, recentStore1) = createFixture(faviconHostRegistry = registryForResumption)
+        val recentOnlyStation = Station(
+            id = stationIdFromUrl("https://stream.example.nl/recent-only"),
+            name = "Recent Only FM",
+            description = "Saved in recent.",
+            streamUrl = "https://stream.example.nl/recent-only",
+            website = "https://recent-only.example.nl",
+            genreId = "rock"
+        )
+        runBlocking { recentStore1.recordPlayed(recentOnlyStation, PlaybackContext.Recent) }
+
+        val resumed = callback1.onPlaybackResumption(session1, testBrowser()).get()
+        assertEquals(1, resumed.mediaItems.size)
+        val expectedHost1 = checkNotNull(FaviconHostNormalizer.normalize(recentOnlyStation.website))
+        assertEquals("recent-only.example.nl", registryForResumption.hostForHash(expectedHost1.hash))
+
+        val registryForRecentTab = FaviconHostRegistry()
+        val (callback2, session2, recentStore2) = createFixture(faviconHostRegistry = registryForRecentTab)
+        val tabRecentStation = Station(
+            id = stationIdFromUrl("https://stream.example.nl/tab-recent"),
+            name = "Tab Recent FM",
+            description = "Shown in recent tab.",
+            streamUrl = "https://stream.example.nl/tab-recent",
+            website = "https://tab-recent.example.nl",
+            genreId = "jazz"
+        )
+        runBlocking { recentStore2.recordPlayed(tabRecentStation, PlaybackContext.Recent) }
+
+        val children = callback2.onGetChildren(session2, testBrowser(), BrowseIds.TAB_RECENT, 0, 20, null).get()
+        assertEquals(1, children.value?.size)
+        val expectedHost2 = checkNotNull(FaviconHostNormalizer.normalize(tabRecentStation.website))
+        assertEquals("tab-recent.example.nl", registryForRecentTab.hostForHash(expectedHost2.hash))
     }
 }

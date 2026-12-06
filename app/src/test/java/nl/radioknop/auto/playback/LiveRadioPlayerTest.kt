@@ -2,6 +2,7 @@ package nl.radioknop.auto.playback
 
 import android.net.Uri
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
@@ -69,13 +70,20 @@ class LiveRadioPlayerTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
 
+        fun emitSystemPause(reason: Int = PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+            playWhenReadyFlag = false
+            playWhenReadyChangeReason = reason
+            invalidateState()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+
         fun emitRawMetadata(metadata: Metadata) {
             timedMetadata = metadata
             invalidateState()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
 
-        var currentItem: MediaItem = MediaItem.Builder()
+        var currentItem: MediaItem? = MediaItem.Builder()
             .setMediaId("station:test1")
             .setUri(Uri.parse("https://stream.example.nl/radio1"))
             .setMediaMetadata(
@@ -87,17 +95,22 @@ class LiveRadioPlayerTest {
             .build()
 
         override fun getState(): State {
-            val liveMeta = if (icyTrackTitle != null) {
-                MediaMetadata.Builder().setTitle(icyTrackTitle).build()
+            val activeItem = currentItem
+            val playlist = if (activeItem != null) {
+                val liveMeta = if (icyTrackTitle != null) {
+                    MediaMetadata.Builder().setTitle(icyTrackTitle).build()
+                } else {
+                    activeItem.mediaMetadata
+                }
+                listOf(
+                    MediaItemData.Builder(activeItem.mediaId)
+                        .setMediaItem(activeItem)
+                        .setMediaMetadata(liveMeta)
+                        .build()
+                )
             } else {
-                currentItem.mediaMetadata
+                emptyList()
             }
-            val playlist = listOf(
-                MediaItemData.Builder(currentItem.mediaId)
-                    .setMediaItem(currentItem)
-                    .setMediaMetadata(liveMeta)
-                    .build()
-            )
             return State.Builder()
                 .setAvailableCommands(
                     Player.Commands.Builder()
@@ -115,7 +128,7 @@ class LiveRadioPlayerTest {
                 )
                 .setPlaylist(playlist)
                 .setPlaylistMetadata(currentPlaylistMetadata)
-                .setCurrentMediaItemIndex(0)
+                .setCurrentMediaItemIndex(if (activeItem != null) 0 else C.INDEX_UNSET)
                 .setPlaybackState(currentState)
                 .setPlayerError(currentError)
                 .setPlayWhenReady(playWhenReadyFlag, playWhenReadyChangeReason)
@@ -129,7 +142,21 @@ class LiveRadioPlayerTest {
             startPositionMs: Long
         ): ListenableFuture<*> {
             callLog.add("setMediaItems(${mediaItems.size})")
-            mediaItems.getOrNull(startIndex.coerceAtLeast(0))?.let { currentItem = it }
+            currentItem = if (mediaItems.isEmpty()) {
+                currentState = STATE_IDLE
+                null
+            } else {
+                mediaItems.getOrNull(startIndex.coerceAtLeast(0))
+            }
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
+            callLog.add("removeMediaItems($fromIndex,$toIndex)")
+            if (fromIndex <= 0 && toIndex >= 1) {
+                currentItem = null
+                currentState = STATE_IDLE
+            }
             return Futures.immediateVoidFuture()
         }
 
@@ -793,5 +820,171 @@ class LiveRadioPlayerTest {
         backing.updateIcyTitle("Coldplay - Yellow")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(Triple("station:test1", "NPO Radio 1", "Coldplay - Yellow"), trackNotifications.last())
+    }
+
+    @Test
+    fun fallbackMediaMetadataFollowedBySameTitleIcyPreservesArtworkAndConsecutiveFallbackClearsIt() {
+        val faviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"a".repeat(32)}")
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"b".repeat(32)}")
+
+        val backing = RecordingBasePlayer()
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(faviconUri)
+                    .build()
+            )
+            .build()
+
+        val trackNotifications = mutableListOf<Triple<String?, String?, String?>>()
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                trackNotifications.add(Triple(stationId, stationName, rawTitle))
+            },
+            onSkipStation = {}
+        )
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+
+        // Fallback MediaMetadata arrives first and resolves artwork
+        backing.updateIcyTitle("Coldplay - Yellow")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Triple("station:test1", "NPO Radio 1", "Coldplay - Yellow"), trackNotifications.last())
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+
+        // Subsequent IcyInfo with the exact same title must preserve activeTrackArtworkUri
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "Coldplay - Yellow", null)))
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+
+        // Switch back to fallback-only mode and test consecutive fallback A -> fallback B clears stale artwork
+        backing.emitRawMetadata(Metadata(2L, IcyInfo(ByteArray(0), " - ", null)))
+        backing.updateIcyTitle("Queen - Don't Stop Me Now")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+
+        backing.updateIcyTitle("ABBA - Waterloo")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertEquals(Triple("station:test1", "NPO Radio 1", "ABBA - Waterloo"), trackNotifications.last())
+    }
+
+    @Test
+    fun systemInitiatedPauseAndMetadataDuringPausedOrConnectingStatesHandleArtworkSafely() {
+        val faviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"a".repeat(32)}")
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"c".repeat(32)}")
+
+        val backing = RecordingBasePlayer()
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(faviconUri)
+                    .build()
+            )
+            .build()
+
+        val trackNotifications = mutableListOf<Triple<String?, String?, String?>>()
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            connectingSubtitle = "Verbinden…",
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                trackNotifications.add(Triple(stationId, stationName, rawTitle))
+            },
+            onSkipStation = {}
+        )
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+
+        // AUDIO_FOCUS_LOSS clears title, track artwork, and notifies null
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "Queen - Radio Ga Ga", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        backing.emitSystemPause(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+        assertNull(trackNotifications.last().third)
+
+        // onMetadata while paused must be ignored
+        val countWhilePaused = trackNotifications.size
+        backing.emitRawMetadata(Metadata(2L, IcyInfo(ByteArray(0), "Paused Song", null)))
+        assertEquals("Nieuws en sport.", forwarding.mediaMetadata.subtitle)
+        assertEquals(countWhilePaused, trackNotifications.size)
+
+        // AUDIO_BECOMING_NOISY also clears track artwork and notifies null
+        backing.setPlayingReady()
+        backing.emitRawMetadata(Metadata(3L, IcyInfo(ByteArray(0), "ABBA - Waterloo", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        backing.emitSystemPause(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // onMetadata while connectingAfterError must be ignored
+        backing.setPlayingReady()
+        backing.emitSourceError()
+        val countWhileConnecting = trackNotifications.size
+        backing.emitRawMetadata(Metadata(4L, IcyInfo(ByteArray(0), "Error Song", null)))
+        assertEquals("Verbinden…", forwarding.mediaMetadata.subtitle)
+        assertEquals(countWhileConnecting, trackNotifications.size)
+    }
+
+    @Test
+    fun eofAndClearMediaItemsClearTrackArtworkAndNotifyNull() {
+        val faviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"a".repeat(32)}")
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"d".repeat(32)}")
+
+        val backing = RecordingBasePlayer()
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(faviconUri)
+                    .build()
+            )
+            .build()
+
+        val trackNotifications = mutableListOf<Triple<String?, String?, String?>>()
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            connectingSubtitle = "Verbinden…",
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                trackNotifications.add(Triple(stationId, stationName, rawTitle))
+            },
+            onSkipStation = {}
+        )
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+
+        // Clean EOF clears active track artwork and notifies null
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "Queen - Radio Ga Ga", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        backing.emitCleanEofEnded()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // Pause at end of media item clears active track artwork and notifies null
+        backing.setPlayingReady()
+        backing.emitRawMetadata(Metadata(2L, IcyInfo(ByteArray(0), "ABBA - Waterloo", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        backing.emitPauseAtEndOfMediaItem()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // clearMediaItems() clears active track artwork and notifies null
+        backing.setPlayingReady()
+        backing.emitRawMetadata(Metadata(3L, IcyInfo(ByteArray(0), "Coldplay - Clocks", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        forwarding.clearMediaItems()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(forwarding.currentMediaItem)
+        assertNull(trackNotifications.last().third)
     }
 }

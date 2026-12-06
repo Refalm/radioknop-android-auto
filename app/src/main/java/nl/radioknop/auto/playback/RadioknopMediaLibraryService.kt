@@ -97,6 +97,7 @@ class RadioknopLibraryCallback(
             BrowseIds.RECENT_ROOT -> {
                 val last = recentStore.currentState().lastPlayed
                 if (last != null) {
+                    faviconHostRegistry.registerStations(listOf(last))
                     listOf(browseTreeBuilder.buildPlayableStationItem(last))
                 } else {
                     emptyList()
@@ -104,6 +105,7 @@ class RadioknopLibraryCallback(
             }
             BrowseIds.TAB_RECENT -> {
                 val recent = recentStore.currentState().recentStations
+                faviconHostRegistry.registerStations(recent)
                 browseTreeBuilder.buildRecentChildren(recent)
             }
             BrowseIds.TAB_GENRES -> {
@@ -194,6 +196,8 @@ class RadioknopLibraryCallback(
         val state = recentStore.currentState()
         val last = state.lastPlayed
             ?: return@future MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
+        faviconHostRegistry.registerStations(listOf(last))
+        faviconHostRegistry.registerStations(state.recentStations)
         val contextGenreId = (state.lastContext as? PlaybackContext.GenreContext)?.genreId
         val activeItem = browseTreeBuilder.buildPlayableStationItem(last, contextGenreId = contextGenreId)
         val queueItems = buildRecentQueueItems(
@@ -278,8 +282,14 @@ class RadioknopLibraryCallback(
     }
 
     private suspend fun resolveStationById(stationId: String): Station? {
-        repository.currentCatalogOrNull()?.stationsById?.get(stationId)?.let { return it }
-        recentStore.currentState().recentStations.firstOrNull { it.id == stationId }?.let { return it }
+        repository.currentCatalogOrNull()?.stationsById?.get(stationId)?.let { station ->
+            faviconHostRegistry.registerStations(listOf(station))
+            return station
+        }
+        recentStore.currentState().recentStations.firstOrNull { it.id == stationId }?.let { station ->
+            faviconHostRegistry.registerStations(listOf(station))
+            return station
+        }
         val loaded = ensureCatalogLoaded()
         return loaded.stationsById[stationId]
     }

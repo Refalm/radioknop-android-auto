@@ -98,4 +98,38 @@ class TrackArtworkCoordinatorTest {
 
         assertEquals(emptyList<Uri?>(), emitted)
     }
+
+    @Test
+    fun reResolvesSameTrackAfterClear() = runTest {
+        val emitted = mutableListOf<Uri?>()
+        var resolveCalls = 0
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { _, _ ->
+                resolveCalls++
+                "e".repeat(32)
+            },
+            onArtworkChanged = { emitted.add(it) }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+        assertEquals(1, resolveCalls)
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"e".repeat(32)}",
+            emitted.last()?.toString()
+        )
+
+        coordinator.clear()
+        assertNull(emitted.last())
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+        assertEquals(2, resolveCalls)
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"e".repeat(32)}",
+            emitted.last()?.toString()
+        )
+    }
 }
