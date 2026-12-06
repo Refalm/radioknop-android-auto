@@ -1,6 +1,7 @@
 package nl.radioknop.auto.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -112,5 +113,110 @@ class TrackArtworkQueryTest {
         assertEquals(emDash!!.cacheHash, pipe?.cacheHash)
         assertNull(TrackArtworkMatcher.findItunesArtworkUrl("{not-valid-json", emDash))
         assertNull(TrackArtworkMatcher.findDeezerArtworkUrl("", emDash))
+    }
+
+    @Test
+    fun preservesUnicodeLettersForNonLatinScriptsAndNonDecomposingLatin() {
+        val cyrillic1 = TrackQueryParser.parse("Кино - Группа крови")!!
+        val cyrillic2 = TrackQueryParser.parse("Земфира - Искала")!!
+        assertNotEquals(cyrillic1.cacheHash, cyrillic2.cacheHash)
+
+        val itunesJson = """
+            {
+              "results": [
+                {
+                  "artistName": "Кино",
+                  "trackName": "Группа крови",
+                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/kino/100x100bb.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/kino/512x512bb.jpg",
+            TrackArtworkMatcher.findItunesArtworkUrl(itunesJson, cyrillic1)
+        )
+        assertNull(TrackArtworkMatcher.findItunesArtworkUrl(itunesJson, cyrillic2))
+
+        val deezerJson = """
+            {
+              "data": [
+                {
+                  "title": "Искала",
+                  "artist": { "name": "Земфира" },
+                  "album": {
+                    "cover_big": "https://e-cdns-images.dzcdn.net/images/cover/zemfira/500x500.jpg"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "https://e-cdns-images.dzcdn.net/images/cover/zemfira/500x500.jpg",
+            TrackArtworkMatcher.findDeezerArtworkUrl(deezerJson, cyrillic2)
+        )
+        assertNull(TrackArtworkMatcher.findDeezerArtworkUrl(deezerJson, cyrillic1))
+
+        val mo = TrackQueryParser.parse("MØ - Final Song")!!
+        val mPlain = TrackQueryParser.parse("MO - Final Song")!!
+        assertNotEquals(mo.cacheHash, mPlain.cacheHash)
+        val moItunesJson = """
+            {
+              "results": [
+                {
+                  "artistName": "MØ",
+                  "trackName": "Final Song",
+                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/mo/100x100bb.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/mo/512x512bb.jpg",
+            TrackArtworkMatcher.findItunesArtworkUrl(moItunesJson, mo)
+        )
+
+        val eszett = TrackQueryParser.parse("Rammstein - Weißes Fleisch")!!
+        val eszettWithout = TrackQueryParser.parse("Rammstein - Weies Fleisch")!!
+        assertNotEquals(eszett.cacheHash, eszettWithout.cacheHash)
+        val eszettDeezerJson = """
+            {
+              "data": [
+                {
+                  "title": "Weißes Fleisch",
+                  "artist": { "name": "Rammstein" },
+                  "album": {
+                    "cover_big": "https://e-cdns-images.dzcdn.net/images/cover/ramm/500x500.jpg"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "https://e-cdns-images.dzcdn.net/images/cover/ramm/500x500.jpg",
+            TrackArtworkMatcher.findDeezerArtworkUrl(eszettDeezerJson, eszett)
+        )
+    }
+
+    @Test
+    fun stripsFeaturedArtistTagsWhilePreservingNormalParentheticals() {
+        val daftPunk = TrackQueryParser.parse("Daft Punk - Get Lucky (feat. Pharrell Williams)")!!
+        assertEquals("Get Lucky", daftPunk.title)
+        assertEquals("Daft Punk Get Lucky", daftPunk.searchTerm)
+
+        val bracketFt = TrackQueryParser.parse("Artist - Song [ft. Guest]")!!
+        assertEquals("Song", bracketFt.title)
+
+        val noDotFeat = TrackQueryParser.parse("Artist - Song (feat Guest)")!!
+        assertEquals("Song", noDotFeat.title)
+
+        val normalParenthetical = TrackQueryParser.parse("Artist - Song (Part 2)")!!
+        assertEquals("Song (Part 2)", normalParenthetical.title)
+
+        val oliveParenthetical = TrackQueryParser.parse("Artist - Song (Olive Tree)")!!
+        assertEquals("Song (Olive Tree)", oliveParenthetical.title)
+
+        val deliveryParenthetical = TrackQueryParser.parse("Artist - Song (Delivery)")!!
+        assertEquals("Song (Delivery)", deliveryParenthetical.title)
     }
 }

@@ -179,9 +179,11 @@ class RadioknopLibraryCallback(
         }
         val safeStartIndex = startIndex.coerceIn(0, resolved.lastIndex)
         if (resolved.size == 1) {
+            val recentStations = recentStore.currentState().recentStations
+            faviconHostRegistry.registerStations(recentStations)
             val queueItems = buildRecentQueueItems(
                 activeItem = resolved[0],
-                recentStations = recentStore.currentState().recentStations,
+                recentStations = recentStations,
                 browseTreeBuilder = browseTreeBuilder
             )
             return@future MediaSession.MediaItemsWithStartPosition(queueItems, 0, startPositionMs)

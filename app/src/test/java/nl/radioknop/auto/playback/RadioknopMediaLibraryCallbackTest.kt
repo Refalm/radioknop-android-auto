@@ -540,4 +540,41 @@ class RadioknopMediaLibraryCallbackTest {
         val expectedHost2 = checkNotNull(FaviconHostNormalizer.normalize(tabRecentStation.website))
         assertEquals("tab-recent.example.nl", registryForRecentTab.hostForHash(expectedHost2.hash))
     }
+
+    @Test
+    fun onSetMediaItemsRegistersQueuedRecentStationsInFaviconHostRegistry() {
+        val registry = FaviconHostRegistry()
+        val (callback, session, recentStore) = createFixture(faviconHostRegistry = registry)
+        val queuedRecentStation = Station(
+            id = stationIdFromUrl("https://stream.example.nl/queued-recent"),
+            name = "Queued Recent FM",
+            description = "Queued recent station.",
+            streamUrl = "https://stream.example.nl/queued-recent",
+            website = "https://queued-recent.example.nl/player",
+            genreId = "rock"
+        )
+        runBlocking { recentStore.recordPlayed(queuedRecentStation, PlaybackContext.Recent) }
+
+        val jazzId = stationIdFromUrl("https://stream.example.nl/jazz-fm")
+        val selectedItem = MediaItem.Builder()
+            .setMediaId(BrowseIds.stationId(jazzId))
+            .build()
+
+        val resolved = callback.onSetMediaItems(
+            session,
+            testBrowser(),
+            mutableListOf(selectedItem),
+            0,
+            0L
+        ).get()
+
+        assertEquals(
+            listOf("Jazz FM", "Queued Recent FM"),
+            resolved.mediaItems.map { it.mediaMetadata.title.toString() }
+        )
+        val expectedQueuedHost = checkNotNull(FaviconHostNormalizer.normalize(queuedRecentStation.website))
+        assertEquals("queued-recent.example.nl", registry.hostForHash(expectedQueuedHost.hash))
+        val expectedJazzHost = checkNotNull(FaviconHostNormalizer.normalize("https://jazz.example.nl"))
+        assertEquals("jazz.example.nl", registry.hostForHash(expectedJazzHost.hash))
+    }
 }

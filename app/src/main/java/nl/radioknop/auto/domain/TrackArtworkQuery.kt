@@ -16,7 +16,7 @@ data class TrackQuery(
 )
 
 private val DIACRITICS_REGEX = Regex("\\p{Mn}+")
-private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
 
 private fun tokenizeNormalized(value: String): List<String> =
     Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -29,7 +29,7 @@ object TrackQueryParser {
     private val SEPARATORS = listOf(" - ", " – ", " — ", " | ")
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val TRAILING_TAG_REGEX = Regex(
-        """(?:\s*[\(\[](?:[^()\[\]]*\b(?:radio|edit|live|remix|mix|explicit|clean|remaster(?:ed)?|version|acoustic|instrumental|extended|club|original|single|album|deluxe|edition|mono|stereo|demo|session|official|video|audio|lyric|lyrics|feat\.?|ft\.?)\b[^()\[\]]*|\d{4})[\)\]])+\s*$""",
+        """(?:\s*[\(\[](?:[^()\[\]]*(?:\b(?:radio|edit|live|remix|mix|explicit|clean|remaster(?:ed)?|version|acoustic|instrumental|extended|club|original|single|album|deluxe|edition|mono|stereo|demo|session|official|video|audio|lyric|lyrics)\b|\b(?:feat|ft)(?:\.|\b))[^()\[\]]*|\d{4})[\)\]])+\s*$""",
         RegexOption.IGNORE_CASE
     )
     private val BLOCKED_WORD_REGEX = Regex(
