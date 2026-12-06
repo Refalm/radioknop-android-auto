@@ -1,12 +1,14 @@
 package nl.radioknop.auto.playback
 
 import androidx.media3.session.MediaConstants
+import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.Genre
 import nl.radioknop.auto.domain.Station
 import nl.radioknop.auto.domain.StationCatalog
 import nl.radioknop.auto.domain.stationIdFromUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,5 +99,34 @@ class BrowseTreeBuilderTest {
         assertEquals("Nieuws", item.mediaMetadata.title)
         assertTrue(item.mediaMetadata.isBrowsable == true)
         assertFalse(item.mediaMetadata.isPlayable == true)
+    }
+
+    @Test
+    fun playableStationItemUsesFaviconUriWhenWebsiteValidAndFallsBackToLogoOtherwise() {
+        val authority = "nl.radioknop.auto.artwork"
+        val validItem = builder.buildPlayableStationItem(station)
+        assertEquals(
+            ArtworkContentProvider.uriForFavicon(authority, FaviconHostNormalizer.hashForHost("nporadio1.nl")),
+            validItem.mediaMetadata.artworkUri
+        )
+        assertEquals(
+            "https://nporadio1.nl",
+            validItem.mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE)
+        )
+
+        val noWebsiteStation = station.copy(website = "")
+        val fallbackItem = builder.buildPlayableStationItem(noWebsiteStation)
+        assertEquals(
+            ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO),
+            fallbackItem.mediaMetadata.artworkUri
+        )
+        assertNull(fallbackItem.mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE))
+
+        val invalidWebsiteStation = station.copy(website = "http://localhost")
+        val invalidFallbackItem = builder.buildPlayableStationItem(invalidWebsiteStation)
+        assertEquals(
+            ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO),
+            invalidFallbackItem.mediaMetadata.artworkUri
+        )
     }
 }

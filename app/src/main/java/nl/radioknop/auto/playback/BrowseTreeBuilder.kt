@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
+import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.Genre
 import nl.radioknop.auto.domain.Station
 import nl.radioknop.auto.domain.StationCatalog
@@ -125,10 +126,19 @@ class BrowseTreeBuilder(
 
     fun buildPlayableStationItem(station: Station, contextGenreId: String? = null): MediaItem {
         val streamUri = Uri.parse(station.streamUrl)
+        val normalizedHost = FaviconHostNormalizer.normalize(station.website)
+        val artworkUri = if (normalizedHost != null) {
+            ArtworkContentProvider.uriForFavicon(artworkAuthority, normalizedHost.hash)
+        } else {
+            ArtworkContentProvider.uriForIcon(artworkAuthority, ArtworkContentProvider.KEY_LOGO)
+        }
         val extras = Bundle().apply {
             putString(EXTRA_STATION_ID, station.id)
             putString(EXTRA_STATION_URL, station.streamUrl)
             putString(EXTRA_STATION_GENRE_ID, station.genreId)
+            if (station.website.isNotBlank()) {
+                putString(EXTRA_STATION_WEBSITE, station.website)
+            }
             if (contextGenreId != null) {
                 putString(EXTRA_CONTEXT_GENRE_ID, contextGenreId)
             }
@@ -141,7 +151,7 @@ class BrowseTreeBuilder(
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
-            .setArtworkUri(ArtworkContentProvider.uriForIcon(artworkAuthority, ArtworkContentProvider.KEY_LOGO))
+            .setArtworkUri(artworkUri)
             .setExtras(extras)
             .build()
 
@@ -189,6 +199,7 @@ class BrowseTreeBuilder(
         const val EXTRA_STATION_ID = "nl.radioknop.auto.EXTRA_STATION_ID"
         const val EXTRA_STATION_URL = "nl.radioknop.auto.EXTRA_STATION_URL"
         const val EXTRA_STATION_GENRE_ID = "nl.radioknop.auto.EXTRA_STATION_GENRE_ID"
+        const val EXTRA_STATION_WEBSITE = "nl.radioknop.auto.EXTRA_STATION_WEBSITE"
         const val EXTRA_CONTEXT_GENRE_ID = "nl.radioknop.auto.EXTRA_CONTEXT_GENRE_ID"
     }
 }

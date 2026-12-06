@@ -1,8 +1,15 @@
 package nl.radioknop.auto.playback
 
 import android.content.pm.ProviderInfo
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import nl.radioknop.auto.RadioknopApplication
+import nl.radioknop.auto.domain.FaviconHostNormalizer
+import nl.radioknop.auto.domain.Station
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -10,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 
@@ -106,5 +114,105 @@ class ArtworkContentProviderTest {
         assertEquals(0x89.toByte(), bytes[0])
         assertEquals(0x50.toByte(), bytes[1])
         assertTrue("Expected versioned cache directory", java.io.File(context.cacheDir, "artwork/${ArtworkContentProvider.CACHE_VERSION}/logo.png").exists())
+    }
+
+    @Test
+    fun servesCachedFaviconAndTrackArtworkAndFallsBackToLogoWithoutNetworkForUnknownOrEvictedHashes() {
+        val context = ApplicationProvider.getApplicationContext<RadioknopApplication>()
+        val authority = "nl.radioknop.auto.artwork"
+        val info = ProviderInfo().apply { this.authority = authority }
+        val provider = Robolectric.buildContentProvider(ArtworkContentProvider::class.java)
+            .create(info)
+            .get()
+
+        val validHost = "nporadio1.nl"
+        val validFaviconHash = FaviconHostNormalizer.hashForHost(validHost)
+        context.container.faviconHostRegistry.registerStations(
+            listOf(
+                Station(
+                    id = "radio1",
+                    name = "NPO Radio 1",
+                    description = "Nieuws",
+                    streamUrl = "https://stream.example.nl/radio1",
+                    website = "https://$validHost",
+                    genreId = "nieuws"
+                )
+            )
+        )
+        val faviconBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+        File(context.cacheDir, "artwork/favicons/v1/$validFaviconHash.png").apply {
+            parentFile?.mkdirs()
+            writeBytes(faviconBytes)
+            setLastModified(System.currentTimeMillis())
+        }
+
+        val validTrackHash = "0123456789abcdef0123456789abcdef"
+        val evictedTrackHash = "fedcba9876543210fedcba9876543210"
+        val unregisteredFaviconHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+        val trackBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 9, 8, 7)
+        File(context.cacheDir, "artwork/tracks/v1/$validTrackHash.jpg").apply {
+            parentFile?.mkdirs()
+            writeBytes(trackBytes)
+        }
+
+        val faviconUri = ArtworkContentProvider.uriForFavicon(authority, validFaviconHash)
+        val unregisteredFaviconUri = ArtworkContentProvider.uriForFavicon(authority, unregisteredFaviconHash)
+        val trackUri = ArtworkContentProvider.uriForTrack(authority, validTrackHash)
+        val evictedTrackUri = ArtworkContentProvider.uriForTrack(authority, evictedTrackHash)
+
+        assertEquals(ArtworkContentProvider.MIME_PNG, provider.getType(faviconUri))
+        assertEquals(ArtworkContentProvider.MIME_PNG, provider.getType(unregisteredFaviconUri))
+        assertEquals(ArtworkContentProvider.MIME_JPEG, provider.getType(trackUri))
+        assertEquals(ArtworkContentProvider.MIME_PNG, provider.getType(evictedTrackUri))
+
+        val logoBytes = provider.openFile(
+            ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO),
+            "r"
+        ).use { pfd -> FileInputStream(pfd.fileDescriptor).readBytes() }
+
+        val servedFaviconBytes = provider.openFile(faviconUri, "r").use { pfd ->
+            FileInputStream(pfd.fileDescriptor).readBytes()
+        }
+        assertArrayEquals(faviconBytes, servedFaviconBytes)
+
+        val servedTrackBytes = provider.openFile(trackUri, "r").use { pfd ->
+            FileInputStream(pfd.fileDescriptor).readBytes()
+        }
+        assertArrayEquals(trackBytes, servedTrackBytes)
+
+        val evictedFallbackBytes = provider.openFile(evictedTrackUri, "r").use { pfd ->
+            FileInputStream(pfd.fileDescriptor).readBytes()
+        }
+        assertArrayEquals(logoBytes, evictedFallbackBytes)
+
+        val unregisteredFallbackBytes = provider.openFile(unregisteredFaviconUri, "r").use { pfd ->
+            FileInputStream(pfd.fileDescriptor).readBytes()
+        }
+        assertArrayEquals(logoBytes, unregisteredFallbackBytes)
+
+        val invalidUris = listOf(
+            ArtworkContentProvider.uriForFavicon(authority, "not-a-hash"),
+            Uri.parse("content://$authority/track/../logo"),
+            Uri.parse("content://$authority/favicon/a/b")
+        )
+        for (badUri in invalidUris) {
+            assertNull("Expected null getType for $badUri", provider.getType(badUri))
+            try {
+                provider.openFile(badUri, "r")
+                fail("Expected FileNotFoundException for $badUri")
+            } catch (_: FileNotFoundException) {
+                // expected
+            }
+        }
+
+        for (badMode in listOf("w", "rw", "wa")) {
+            try {
+                provider.openFile(faviconUri, badMode)
+                fail("Expected FileNotFoundException for mode=$badMode")
+            } catch (_: FileNotFoundException) {
+                // expected
+            }
+        }
     }
 }
