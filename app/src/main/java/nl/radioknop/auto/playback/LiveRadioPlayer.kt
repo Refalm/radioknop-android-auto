@@ -1,6 +1,7 @@
 package nl.radioknop.auto.playback
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -128,12 +129,14 @@ class StopOnPauseForwardingPlayer(
     private val connectingSubtitle: String? = null,
     private val onUserPauseOrStop: () -> Unit = {},
     private val onSelectQueueItem: ((mediaItemIndex: Int) -> Unit)? = null,
+    private val onLiveTrackChanged: (stationId: String?, stationName: String?, rawTitle: String?) -> Unit = { _, _, _ -> },
     private val onSkipStation: (offset: Int) -> Unit
 ) : ForwardingPlayer(player) {
 
     private var pausedFromLive = false
     private var connectingAfterError = false
     private var liveStreamTitle: String? = null
+    private var activeTrackArtworkUri: Uri? = null
     private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
 
     private val streamMetadataListener = object : Player.Listener {
@@ -142,6 +145,20 @@ class StopOnPauseForwardingPlayer(
                 is StreamMetadataResult.Title -> updateLiveStreamTitle(result.text)
                 StreamMetadataResult.Cleared -> updateLiveStreamTitle(null)
                 StreamMetadataResult.NoChange -> Unit
+            }
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            if (liveStreamTitle == null && !connectingAfterError && player.playWhenReady) {
+                val fallbackTitle = StreamMetadataExtractor.sanitizeStreamTitle(
+                    mediaMetadata.title?.toString(),
+                    currentStationName()
+                )
+                if (fallbackTitle == null && activeTrackArtworkUri != null) {
+                    activeTrackArtworkUri = null
+                    notifyListenersMetadataChanged()
+                }
+                onLiveTrackChanged(currentStationId(), currentStationName(), fallbackTitle)
             }
         }
 
@@ -170,7 +187,9 @@ class StopOnPauseForwardingPlayer(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            liveStreamTitle = null
+            if (clearLiveTrackState()) {
+                notifyListenersMetadataChanged()
+            }
         }
     }
 
@@ -277,8 +296,7 @@ class StopOnPauseForwardingPlayer(
         val backingPlayWhenReadyWasFalse = !super.getPlayWhenReady()
         connectingAfterError = false
         pausedFromLive = false
-        val hadLiveTitle = liveStreamTitle != null
-        liveStreamTitle = null
+        val clearedVisuals = clearLiveTrackState()
         onUserPauseOrStop()
         super.setPlayWhenReady(false)
         super.stop()
@@ -288,7 +306,7 @@ class StopOnPauseForwardingPlayer(
             }
             notifyListenersPlaybackStateChanged(getPlaybackState())
         }
-        if (hadLiveTitle || wasConnectingAfterError) {
+        if (clearedVisuals || wasConnectingAfterError) {
             notifyListenersMetadataChanged()
         }
     }
@@ -323,39 +341,26 @@ class StopOnPauseForwardingPlayer(
         clearTransientFlagsIfPrepared()
     }
 
-    override fun setMediaItem(mediaItem: MediaItem) {
-        liveStreamTitle = null
-        super.setMediaItem(mediaItem)
-    }
+    override fun setMediaItem(mediaItem: MediaItem) =
+        replacePlaylistAndClearLiveTrack { super.setMediaItem(mediaItem) }
 
-    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
-        if (mediaItems.isEmpty()) {
-            pausedFromLive = false
-            connectingAfterError = false
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) =
+        replacePlaylistAndClearLiveTrack(resetTransientFlags = mediaItems.isEmpty()) {
+            super.setMediaItems(mediaItems, resetPosition)
         }
-        liveStreamTitle = null
-        super.setMediaItems(mediaItems, resetPosition)
-    }
 
     override fun setMediaItems(
         mediaItems: MutableList<MediaItem>,
         startIndex: Int,
         startPositionMs: Long
-    ) {
-        if (mediaItems.isEmpty()) {
-            pausedFromLive = false
-            connectingAfterError = false
-        }
-        liveStreamTitle = null
+    ) = replacePlaylistAndClearLiveTrack(resetTransientFlags = mediaItems.isEmpty()) {
         super.setMediaItems(mediaItems, startIndex, startPositionMs)
     }
 
-    override fun clearMediaItems() {
-        pausedFromLive = false
-        connectingAfterError = false
-        liveStreamTitle = null
-        super.clearMediaItems()
-    }
+    override fun clearMediaItems() =
+        replacePlaylistAndClearLiveTrack(resetTransientFlags = true) {
+            super.clearMediaItems()
+        }
 
     override fun seekToDefaultPosition(mediaItemIndex: Int) {
         val handler = onSelectQueueItem
@@ -391,6 +396,12 @@ class StopOnPauseForwardingPlayer(
         onSkipStation(-1)
     }
 
+    fun setActiveTrackArtworkUri(uri: Uri?) {
+        if (activeTrackArtworkUri == uri) return
+        activeTrackArtworkUri = uri
+        notifyListenersMetadataChanged()
+    }
+
     override fun getMediaMetadata(): MediaMetadata =
         transformMediaMetadata(super.getMediaMetadata())
 
@@ -400,8 +411,7 @@ class StopOnPauseForwardingPlayer(
         val backingPlayWhenReadyWasFalse = !super.getPlayWhenReady()
         connectingAfterError = false
         pausedFromLive = currentMediaItem != null
-        val hadLiveTitle = liveStreamTitle != null
-        liveStreamTitle = null
+        val clearedVisuals = clearLiveTrackState()
         // Clear playWhenReady before stopping ExoPlayer: ExoPlayer.stop() transitions to STATE_IDLE
         // without changing playWhenReady, which combined with mapPlaybackState(STATE_IDLE -> STATE_READY)
         // would leave Media3/Android Auto reporting PlaybackStateCompat.STATE_PLAYING (stuck Pause button).
@@ -413,7 +423,7 @@ class StopOnPauseForwardingPlayer(
             }
             notifyListenersPlaybackStateChanged(getPlaybackState())
         }
-        if (hadLiveTitle || wasConnectingAfterError) {
+        if (clearedVisuals || wasConnectingAfterError) {
             notifyListenersMetadataChanged()
         }
     }
@@ -421,11 +431,11 @@ class StopOnPauseForwardingPlayer(
     private fun enterConnectingState(force: Boolean) {
         if (currentMediaItem == null) return
         if (!force && !super.getPlayWhenReady()) return
-        val changed = !connectingAfterError || liveStreamTitle != null
+        val wasNotConnecting = !connectingAfterError
         pausedFromLive = false
         connectingAfterError = true
-        liveStreamTitle = null
-        if (changed) {
+        val clearedVisuals = clearLiveTrackState()
+        if (wasNotConnecting || clearedVisuals) {
             notifyListenersMetadataChanged()
         }
     }
@@ -441,13 +451,53 @@ class StopOnPauseForwardingPlayer(
         }
     }
 
+    private fun currentStationId(): String? =
+        currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            ?: currentMediaItem?.mediaMetadata?.extras
+                ?.getString(BrowseTreeBuilder.EXTRA_STATION_ID)
+                ?.takeIf { it.isNotBlank() }
+
     private fun currentStationName(): String? =
         currentMediaItem?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
 
+    private fun clearLiveTrackState(): Boolean {
+        val hadVisualState = liveStreamTitle != null || activeTrackArtworkUri != null
+        liveStreamTitle = null
+        activeTrackArtworkUri = null
+        onLiveTrackChanged(currentStationId(), currentStationName(), null)
+        return hadVisualState
+    }
+
+    private inline fun replacePlaylistAndClearLiveTrack(
+        resetTransientFlags: Boolean = false,
+        applyChange: () -> Unit
+    ) {
+        if (resetTransientFlags) {
+            pausedFromLive = false
+            connectingAfterError = false
+        }
+        val hadTrackArtwork = activeTrackArtworkUri != null
+        liveStreamTitle = null
+        activeTrackArtworkUri = null
+        applyChange()
+        onLiveTrackChanged(currentStationId(), currentStationName(), null)
+        if (hadTrackArtwork) {
+            notifyListenersMetadataChanged()
+        }
+    }
+
     private fun updateLiveStreamTitle(newTitle: String?) {
-        if (liveStreamTitle == newTitle) return
+        val titleChanged = liveStreamTitle != newTitle
+        val clearedTrackArtwork = newTitle == null && activeTrackArtworkUri != null
+        if (!titleChanged && newTitle != null) return
         liveStreamTitle = newTitle
-        notifyListenersMetadataChanged()
+        if (titleChanged || newTitle == null) {
+            activeTrackArtworkUri = null
+        }
+        onLiveTrackChanged(currentStationId(), currentStationName(), newTitle)
+        if (titleChanged || clearedTrackArtwork) {
+            notifyListenersMetadataChanged()
+        }
     }
 
     private fun notifyListenersPlayWhenReadyFalse() {
@@ -522,7 +572,7 @@ class StopOnPauseForwardingPlayer(
             .setStation(stationName)
             .setSubtitle(displaySubtitle)
             .setArtist(displaySubtitle)
-            .setArtworkUri(stationMeta.artworkUri ?: rawMetadata.artworkUri)
+            .setArtworkUri(activeTrackArtworkUri ?: stationMeta.artworkUri ?: rawMetadata.artworkUri)
             .build()
     }
 }

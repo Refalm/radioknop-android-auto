@@ -1,0 +1,101 @@
+package nl.radioknop.auto.playback
+
+import android.net.Uri
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TrackArtworkCoordinatorTest {
+
+    @Test
+    fun emitsTrackUriWhenLookupMatchesAndClearsImmediatelyOnNewTrackOrStationSwitch() = runTest {
+        val emitted = mutableListOf<Uri?>()
+        val firstLookup = CompletableDeferred<String?>()
+        val secondLookup = CompletableDeferred<String?>()
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { title, _ ->
+                if (title.contains("Queen")) firstLookup.await() else secondLookup.await()
+            },
+            onArtworkChanged = { emitted.add(it) }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        firstLookup.complete("a".repeat(32))
+        advanceUntilIdle()
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"a".repeat(32)}",
+            emitted.last()?.toString()
+        )
+
+        // Switching to a new track clears previous cover immediately before new lookup finishes
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "ABBA - Waterloo")
+        assertNull(emitted.last())
+
+        // Station switch before ABBA finishes cancels/ignores ABBA's late completion
+        coordinator.onLiveTrackChanged("st2", "Radio 1", null)
+        secondLookup.complete("b".repeat(32))
+        advanceUntilIdle()
+        assertNull(emitted.last())
+    }
+
+    @Test
+    fun deduplicatesIdenticalPairsAndClearCancelsPendingAndResetsEmittedUri() = runTest {
+        val emitted = mutableListOf<Uri?>()
+        var resolveCalls = 0
+        val pending = CompletableDeferred<String?>()
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { title, _ ->
+                resolveCalls++
+                if (title.contains("Queen")) "c".repeat(32) else pending.await()
+            },
+            onArtworkChanged = { emitted.add(it) }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+        assertEquals(1, resolveCalls)
+        assertEquals(1, emitted.size)
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"c".repeat(32)}",
+            emitted.last()?.toString()
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "ABBA - Waterloo")
+        assertNull(emitted.last())
+        coordinator.clear()
+        pending.complete("d".repeat(32))
+        advanceUntilIdle()
+        assertNull(emitted.last())
+    }
+
+    @Test
+    fun ignoresInvalidHashFromLookup() = runTest {
+        val emitted = mutableListOf<Uri?>()
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { _, _ -> "../invalid-hash" },
+            onArtworkChanged = { emitted.add(it) }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Uri?>(), emitted)
+    }
+}

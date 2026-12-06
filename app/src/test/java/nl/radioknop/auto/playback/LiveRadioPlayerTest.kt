@@ -671,4 +671,127 @@ class LiveRadioPlayerTest {
         assertEquals(true, forwarding.playWhenReady)
         assertEquals("Verbinden…", forwarding.mediaMetadata.subtitle)
     }
+
+    @Test
+    fun activeTrackArtworkOverridesStationFaviconAndClearsOnStopPauseConnectingOrStationChange() {
+        val faviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"a".repeat(32)}")
+        val nextFaviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"b".repeat(32)}")
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"c".repeat(32)}")
+
+        val backing = RecordingBasePlayer()
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(faviconUri)
+                    .build()
+            )
+            .build()
+
+        val trackNotifications = mutableListOf<Triple<String?, String?, String?>>()
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            connectingSubtitle = "Verbinden…",
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                trackNotifications.add(Triple(stationId, stationName, rawTitle))
+            },
+            onSkipStation = {}
+        )
+
+        val observedMetadata = mutableListOf<MediaMetadata>()
+        forwarding.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                observedMetadata.add(mediaMetadata)
+            }
+        })
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+
+        // Setting active track artwork overrides station favicon and notifies listeners
+        backing.emitRawMetadata(Metadata(1L, IcyInfo(ByteArray(0), "Queen - Radio Ga Ga", null)))
+        assertEquals(Triple("station:test1", "NPO Radio 1", "Queen - Radio Ga Ga"), trackNotifications.last())
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+        assertEquals(trackUri, observedMetadata.last().artworkUri)
+
+        // pause() clears active track artwork back to station favicon and notifies null
+        forwarding.pause()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // Resume, restore track artwork, then stop() clears it
+        forwarding.play()
+        backing.setPlayingReady()
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+        forwarding.stop()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // Resume, restore track artwork, then emitSourceError() (connecting state) clears it
+        forwarding.play()
+        backing.setPlayingReady()
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+        backing.emitSourceError()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // Recover, restore track artwork, then StreamMetadataResult.Cleared clears it
+        backing.setPlayingReady()
+        backing.emitRawMetadata(Metadata(2L, IcyInfo(ByteArray(0), "ABBA - Waterloo", null)))
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+        backing.emitRawMetadata(Metadata(3L, IcyInfo(ByteArray(0), " - ", null)))
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+
+        // Restore track artwork, then setMediaItem(...) clears it to the new station's favicon
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+        val nextStation = MediaItem.Builder()
+            .setMediaId("station:test2")
+            .setUri(Uri.parse("https://stream.example.nl/radio2"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 2")
+                    .setSubtitle("Muziek.")
+                    .setArtworkUri(nextFaviconUri)
+                    .build()
+            )
+            .build()
+        forwarding.setMediaItem(nextStation)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(nextFaviconUri, forwarding.mediaMetadata.artworkUri)
+        assertNull(trackNotifications.last().third)
+    }
+
+    @Test
+    fun mediaMetadataFallbackTitleNotifiesOnLiveTrackChangedWithoutStationNameNoise() {
+        val backing = RecordingBasePlayer()
+        val trackNotifications = mutableListOf<Triple<String?, String?, String?>>()
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                trackNotifications.add(Triple(stationId, stationName, rawTitle))
+            },
+            onSkipStation = {}
+        )
+        assertEquals(Player.STATE_READY, forwarding.playbackState)
+
+        // Station name alone in MediaMetadata must sanitize to null (no artwork lookup)
+        backing.updateIcyTitle("NPO Radio 1")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(trackNotifications.lastOrNull()?.third)
+
+        // Track title via MediaMetadata (no IcyInfo) must notify onLiveTrackChanged
+        backing.updateIcyTitle("Coldplay - Yellow")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Triple("station:test1", "NPO Radio 1", "Coldplay - Yellow"), trackNotifications.last())
+    }
 }

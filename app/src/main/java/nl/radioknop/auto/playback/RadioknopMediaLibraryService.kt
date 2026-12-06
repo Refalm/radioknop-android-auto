@@ -23,13 +23,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import nl.radioknop.auto.MainActivity
 import nl.radioknop.auto.RadioknopApplication
 import nl.radioknop.auto.R
+import nl.radioknop.auto.artwork.FaviconHostRegistry
 import nl.radioknop.auto.data.CatalogState
 import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
@@ -47,6 +47,7 @@ class RadioknopLibraryCallback(
     private val searchEngine: StationSearchEngine,
     private val browseTreeBuilder: BrowseTreeBuilder,
     private val scope: CoroutineScope,
+    private val faviconHostRegistry: FaviconHostRegistry = FaviconHostRegistry(),
     private val onManualSelection: () -> Unit = {}
 ) : MediaLibraryService.MediaLibrarySession.Callback {
 
@@ -246,6 +247,7 @@ class RadioknopLibraryCallback(
                     throw IllegalArgumentException("No station found for voice query: $query")
                 }
                 onManualSelection()
+                faviconHostRegistry.registerStations(listOf(matched))
                 recentStore.recordPlayed(matched, PlaybackContext.Recent)
                 resolved.add(browseTreeBuilder.buildPlayableStationItem(matched))
                 continue
@@ -264,6 +266,7 @@ class RadioknopLibraryCallback(
 
             if (station != null) {
                 onManualSelection()
+                faviconHostRegistry.registerStations(listOf(station))
                 recentStore.recordPlayed(station, context)
                 resolved.add(browseTreeBuilder.buildPlayableStationItem(station, contextGenreId = contextGenreId))
             } else if (item.localConfiguration != null) {
@@ -292,21 +295,27 @@ class RadioknopLibraryCallback(
             ?: BrowseIds.parseStationId(item.mediaId)
             ?: nl.radioknop.auto.domain.stationIdFromUrl(url)
         val genreId = extras?.getString(BrowseTreeBuilder.EXTRA_STATION_GENRE_ID).orEmpty()
+        val website = extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE).orEmpty()
         val description = item.mediaMetadata.subtitle?.toString().orEmpty()
         return Station(
             id = id,
             name = name,
             description = description,
             streamUrl = url,
-            website = "",
+            website = website,
             genreId = genreId
         )
     }
 
     private suspend fun ensureCatalogLoaded(): StationCatalog {
-        repository.currentCatalogOrNull()?.let { return it }
+        repository.currentCatalogOrNull()?.let {
+            faviconHostRegistry.registerCatalog(it)
+            return it
+        }
         repository.loadInitial()
-        return repository.currentCatalogOrNull() ?: StationCatalog.EMPTY
+        return (repository.currentCatalogOrNull() ?: StationCatalog.EMPTY).also {
+            faviconHostRegistry.registerCatalog(it)
+        }
     }
 
     private fun paginate(items: List<MediaItem>, page: Int, pageSize: Int): ImmutableList<MediaItem> {
@@ -329,12 +338,17 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var reconnectController: ReconnectController
     private lateinit var browseTreeBuilder: BrowseTreeBuilder
+    private lateinit var trackArtworkCoordinator: TrackArtworkCoordinator
 
     override fun onCreate() {
         super.onCreate()
         val container = (application as RadioknopApplication).container
+        val artworkAuthority = "${packageName}.artwork"
+        container.stationRepository.currentCatalogOrNull()?.let {
+            container.faviconHostRegistry.registerCatalog(it)
+        }
         browseTreeBuilder = BrowseTreeBuilder(
-            artworkAuthority = "${packageName}.artwork",
+            artworkAuthority = artworkAuthority,
             recentTabTitle = getString(R.string.tab_recent),
             genresTabTitle = getString(R.string.tab_genres)
         )
@@ -363,7 +377,18 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             connectingSubtitle = getString(R.string.status_connecting),
             onUserPauseOrStop = { reconnectController.cancelAndReset() },
             onSelectQueueItem = { index -> selectQueueItem(index) },
+            onLiveTrackChanged = { stationId, stationName, rawTitle ->
+                if (::trackArtworkCoordinator.isInitialized) {
+                    trackArtworkCoordinator.onLiveTrackChanged(stationId, stationName, rawTitle)
+                }
+            },
             onSkipStation = { offset -> skipStation(offset) }
+        )
+        trackArtworkCoordinator = TrackArtworkCoordinator(
+            scope = serviceScope,
+            artworkAuthority = artworkAuthority,
+            resolveHash = container.trackArtworkRepository::resolveTrackArtworkHash,
+            onArtworkChanged = forwardingPlayer::setActiveTrackArtworkUri
         )
 
         exoPlayer.addListener(object : Player.Listener {
@@ -406,6 +431,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             searchEngine = container.searchEngine,
             browseTreeBuilder = browseTreeBuilder,
             scope = serviceScope,
+            faviconHostRegistry = container.faviconHostRegistry,
             onManualSelection = {
                 recentSkipStepper.reset()
                 reconnectController.cancelAndReset()
@@ -427,15 +453,23 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         // Warm catalog from disk cache immediately on service startup
         serviceScope.launch {
             container.stationRepository.loadInitial()
+            container.stationRepository.currentCatalogOrNull()?.let {
+                container.faviconHostRegistry.registerCatalog(it)
+            }
         }
 
         // Keep Android Auto's Genres tab synchronized whenever the station catalog loads or refreshes
         serviceScope.launch {
+            var lastGenreIds: List<String>? = null
             container.stationRepository.state
-                .mapNotNull { state -> (state as? CatalogState.Ready)?.catalog?.genres?.map { it.id } }
-                .distinctUntilChanged()
-                .collect { genreIds ->
-                    mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_GENRES, genreIds.size, null)
+                .mapNotNull { state -> (state as? CatalogState.Ready)?.catalog }
+                .collect { catalog ->
+                    container.faviconHostRegistry.registerCatalog(catalog)
+                    val genreIds = catalog.genres.map { it.id }
+                    if (genreIds != lastGenreIds) {
+                        lastGenreIds = genreIds
+                        mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_GENRES, genreIds.size, null)
+                    }
                 }
         }
 
@@ -444,6 +478,8 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             var lastHasRecent: Boolean? = null
             var lastRecentIds: List<String>? = null
             container.recentStationsStore.state.collect { state ->
+                container.faviconHostRegistry.registerStations(state.recentStations)
+                state.lastPlayed?.let { container.faviconHostRegistry.registerStations(listOf(it)) }
                 val hasRecent = state.recentStations.isNotEmpty()
                 if (hasRecent != lastHasRecent) {
                     lastHasRecent = hasRecent
@@ -472,6 +508,9 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         unregisterNetworkReconnectCallback()
         if (::reconnectController.isInitialized) {
             reconnectController.cancelAndReset()
+        }
+        if (::trackArtworkCoordinator.isInitialized) {
+            trackArtworkCoordinator.clear()
         }
         mediaLibrarySession?.run {
             player.release()
@@ -512,6 +551,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
 
             reconnectController.cancelAndReset()
             val contextGenreId = (recentState.lastContext as? PlaybackContext.GenreContext)?.genreId
+            container.faviconHostRegistry.registerStations(listOf(nextStation))
             container.recentStationsStore.recordPlayed(nextStation, recentState.lastContext)
             val updatedRecent = container.recentStationsStore.currentState().recentStations
             val nextItem = browseTreeBuilder.buildPlayableStationItem(nextStation, contextGenreId = contextGenreId)
@@ -549,6 +589,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
 
             recentSkipStepper.reset()
             reconnectController.cancelAndReset()
+            container.faviconHostRegistry.registerStations(listOf(station))
             container.recentStationsStore.recordPlayed(station, PlaybackContext.Recent)
             val updatedRecent = container.recentStationsStore.currentState().recentStations
             val activeItem = browseTreeBuilder.buildPlayableStationItem(station)
