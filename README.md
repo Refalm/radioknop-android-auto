@@ -74,6 +74,21 @@ Bij installatie via de **Google Play Store** (inclusief Interne Testtrack) zijn 
 
 ## Android Auto testen op Linux (Desktop Head Unit)
 
+Gebruik het hulpscript [scripts/start-android-auto-sim.sh](scripts/start-android-auto-sim.sh) (detecteert automatisch je Android SDK, USB-telefoon of emulator, bouwt optioneel de debug-APK, zet `adb forward` op en start de DHU in 720p):
+
+```zsh
+# Met aangesloten USB-telefoon (of biedt aan de emulator te starten)
+./scripts/start-android-auto-sim.sh
+
+# Eerst de nieuwste debug-APK bouwen & installeren, daarna DHU starten
+./scripts/start-android-auto-sim.sh --build
+
+# Direct de Android Emulator starten + bouwen + DHU starten
+./scripts/start-android-auto-sim.sh --emulator --build
+```
+
+Of handmatig:
+
 1. Installeer de debug-APK op je Android-telefoon (`adb install -r app/build/outputs/apk/debug/app-debug.apk`).
 2. Activeer op je telefoon in **Android Auto → Instellingen** de ontwikkelaarsmodus (10× tikken op het versienummer), zet **Onbekende bronnen** aan (alleen nodig bij sideloaden, niet via Google Play) en kies in het menu **Headunit-server starten**.
 3. Verbind de telefoon via USB en start de Desktop Head Unit op je desktop:
