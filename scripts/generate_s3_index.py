@@ -15,7 +15,9 @@ from typing import Any
 from urllib.parse import quote
 
 
-SEMVER_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$")
+SEMVER_RE = re.compile(
+    r"^[vV]?(\d+(?:\.\d+)*)(?:-(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$"
+)
 
 LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" '
@@ -257,7 +259,9 @@ def semver_sort_key(tag: str) -> tuple[int, tuple[int, ...], int, str, str]:
     if not match:
         return (0, (), 0, "", tag)
     numbers = tuple(int(part) for part in match.group(1).split("."))
-    prerelease = match.group(2)
+    if match.group(2) is not None:
+        numbers = numbers + (int(match.group(2)),)
+    prerelease = match.group(3)
     is_stable = 1 if prerelease is None else 0
     return (1, numbers, is_stable, prerelease or "", tag)
 

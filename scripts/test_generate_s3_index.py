@@ -42,11 +42,29 @@ class GenerateS3IndexTest(unittest.TestCase):
         self.assertEqual(entries[0].size, 21_147_052)
 
     def test_semver_sort_orders_numeric_versions_and_prereleases_correctly(self):
-        tags = ["v0.26.12.2", "v0.26.12.10", "v0.26.12.2-rc.1", "v0.26.12.1", "v1.0.0"]
+        tags = [
+            "v0.26.12.2",
+            "v0.26.12.6",
+            "v0.26.12-7",
+            "v0.26.12-10",
+            "v0.26.12-7-rc.1",
+            "v0.26.12.2-rc.1",
+            "v0.26.12.1",
+            "v1.0.0",
+        ]
         ordered = sorted(tags, key=semver_sort_key, reverse=True)
         self.assertEqual(
             ordered,
-            ["v1.0.0", "v0.26.12.10", "v0.26.12.2", "v0.26.12.2-rc.1", "v0.26.12.1"],
+            [
+                "v1.0.0",
+                "v0.26.12-10",
+                "v0.26.12-7",
+                "v0.26.12-7-rc.1",
+                "v0.26.12.6",
+                "v0.26.12.2",
+                "v0.26.12.2-rc.1",
+                "v0.26.12.1",
+            ],
         )
 
     def test_format_size_human_readable(self):

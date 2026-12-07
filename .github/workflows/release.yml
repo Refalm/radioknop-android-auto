@@ -45,23 +45,40 @@ jobs:
             TAG="$REF_NAME"
           fi
 
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version tag '$TAG'. Expected format like v1.0.0." >&2
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)((\.|-)[0-9]+)?(-([0-9A-Za-z.-]+))?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version tag '$TAG'. Expected format like v0.26.12-7 or v1.0.0." >&2
             exit 1
           fi
 
           VERSION_NAME="${TAG#v}"
-          BASE_SEMVER="${VERSION_NAME%%[-+]*}"
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_SEMVER"
-          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          REV_RAW="${BASH_REMATCH[4]}"
+          PRERELEASE_SUFFIX="${BASH_REMATCH[7]}"
+
+          if [ -n "$REV_RAW" ]; then
+            REV="${REV_RAW:1}"
+          else
+            REV=0
+          fi
+
+          VERSION_CODE=$((10#$MAJOR * 1000000 + 10#$MINOR * 10000 + 10#$PATCH * 100 + 10#$REV))
           if [ "$VERSION_CODE" -lt 1 ]; then
             VERSION_CODE="$RUN_NUMBER"
+          fi
+
+          if [ -n "$PRERELEASE_SUFFIX" ]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
           fi
 
           {
             echo "tag=$TAG"
             echo "version_name=$VERSION_NAME"
             echo "version_code=$VERSION_CODE"
+            echo "is_prerelease=$IS_PRERELEASE"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Amazon Corretto JDK 21
@@ -169,7 +186,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: RADIOKNOP ${{ steps.version.outputs.tag }}
-          prerelease: ${{ inputs.prerelease || contains(steps.version.outputs.tag, '-') }}
+          prerelease: ${{ inputs.prerelease || steps.version.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
           files: ${{ steps.stage.outputs.dist_dir }}/*
 
