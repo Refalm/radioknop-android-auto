@@ -354,6 +354,7 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(SilentMediaNotificationProvider(this))
         val container = (application as RadioknopApplication).container
         val artworkAuthority = "${packageName}.artwork"
         container.stationRepository.currentCatalogOrNull()?.let {
