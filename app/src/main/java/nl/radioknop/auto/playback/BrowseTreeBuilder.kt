@@ -1,7 +1,10 @@
 package nl.radioknop.auto.playback
 
+import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -36,7 +39,15 @@ object BrowseIds {
 class BrowseTreeBuilder(
     private val artworkAuthority: String,
     private val recentTabTitle: String,
-    private val genresTabTitle: String
+    private val genresTabTitle: String,
+    private val recentTabIconUri: Uri = resourceDrawableUri(
+        packageName = artworkAuthority.removeSuffix(".artwork"),
+        drawableName = DRAWABLE_TAB_RECENT
+    ),
+    private val genresTabIconUri: Uri = resourceDrawableUri(
+        packageName = artworkAuthority.removeSuffix(".artwork"),
+        drawableName = DRAWABLE_TAB_GENRES
+    )
 ) {
     fun buildRootItem(isRecentRequest: Boolean): MediaItem {
         val id = if (isRecentRequest) BrowseIds.RECENT_ROOT else BrowseIds.ROOT
@@ -77,13 +88,13 @@ class BrowseTreeBuilder(
     fun buildRecentTabItem(): MediaItem = buildBrowsableTab(
         mediaId = BrowseIds.TAB_RECENT,
         title = recentTabTitle,
-        iconKey = ArtworkContentProvider.KEY_TAB_RECENT
+        iconUri = recentTabIconUri
     )
 
     fun buildGenresTabItem(): MediaItem = buildBrowsableTab(
         mediaId = BrowseIds.TAB_GENRES,
         title = genresTabTitle,
-        iconKey = ArtworkContentProvider.KEY_TAB_GENRES
+        iconUri = genresTabIconUri
     )
 
     fun buildRecentChildren(recent: List<Station>): List<MediaItem> =
@@ -167,7 +178,7 @@ class BrowseTreeBuilder(
             .build()
     }
 
-    private fun buildBrowsableTab(mediaId: String, title: String, iconKey: String): MediaItem {
+    private fun buildBrowsableTab(mediaId: String, title: String, iconUri: Uri): MediaItem {
         val extras = Bundle().apply {
             putInt(
                 MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
@@ -186,7 +197,7 @@ class BrowseTreeBuilder(
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS)
-                    .setArtworkUri(ArtworkContentProvider.uriForIcon(artworkAuthority, iconKey))
+                    .setArtworkUri(iconUri)
                     .setExtras(extras)
                     .build()
             )
@@ -201,5 +212,26 @@ class BrowseTreeBuilder(
         const val EXTRA_STATION_GENRE_ID = "nl.radioknop.auto.EXTRA_STATION_GENRE_ID"
         const val EXTRA_STATION_WEBSITE = "nl.radioknop.auto.EXTRA_STATION_WEBSITE"
         const val EXTRA_CONTEXT_GENRE_ID = "nl.radioknop.auto.EXTRA_CONTEXT_GENRE_ID"
+
+        private const val DRAWABLE_TAB_RECENT = "ic_tab_recent"
+        private const val DRAWABLE_TAB_GENRES = "ic_tab_genres"
+
+        fun resourceDrawableUri(context: Context, @DrawableRes drawableResId: Int): Uri {
+            val resources = context.resources
+            return Uri.Builder()
+                .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+                .authority(context.packageName)
+                .appendPath(resources.getResourceTypeName(drawableResId))
+                .appendPath(resources.getResourceEntryName(drawableResId))
+                .build()
+        }
+
+        private fun resourceDrawableUri(packageName: String, drawableName: String): Uri =
+            Uri.Builder()
+                .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+                .authority(packageName)
+                .appendPath("drawable")
+                .appendPath(drawableName)
+                .build()
     }
 }

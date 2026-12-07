@@ -362,7 +362,9 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         browseTreeBuilder = BrowseTreeBuilder(
             artworkAuthority = artworkAuthority,
             recentTabTitle = getString(R.string.tab_recent),
-            genresTabTitle = getString(R.string.tab_genres)
+            genresTabTitle = getString(R.string.tab_genres),
+            recentTabIconUri = BrowseTreeBuilder.resourceDrawableUri(this, R.drawable.ic_tab_recent),
+            genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(this, R.drawable.ic_tab_genres)
         )
 
         val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this, container.sharedHttpClient)

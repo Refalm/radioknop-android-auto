@@ -1,6 +1,9 @@
 package nl.radioknop.auto.playback
 
+import android.content.Context
 import androidx.media3.session.MediaConstants
+import androidx.test.core.app.ApplicationProvider
+import nl.radioknop.auto.R
 import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.Genre
 import nl.radioknop.auto.domain.Station
@@ -69,12 +72,41 @@ class BrowseTreeBuilderTest {
         )
         assertTrue(hints.getBoolean(BrowseTreeBuilder.EXTRA_SEARCH_SUPPORTED))
 
-        val allItems = builder.buildRootChildren(hasRecent = true) +
-            builder.buildGenreListChildren(catalog) +
+        val contentItems = builder.buildGenreListChildren(catalog) +
             builder.buildGenreStationChildren(genre)
-        assertTrue(allItems.all { item ->
+        assertTrue(contentItems.all { item ->
             item.mediaMetadata.artworkUri.toString().startsWith("content://nl.radioknop.auto.artwork/")
         })
+    }
+
+    @Test
+    fun topLevelTabsUseAndroidResourceVectorDrawableUris() {
+        val tabs = builder.buildRootChildren(hasRecent = true)
+        assertEquals(2, tabs.size)
+        assertEquals(
+            "android.resource://nl.radioknop.auto/drawable/ic_tab_recent",
+            tabs[0].mediaMetadata.artworkUri.toString()
+        )
+        assertEquals(
+            "android.resource://nl.radioknop.auto/drawable/ic_tab_genres",
+            tabs[1].mediaMetadata.artworkUri.toString()
+        )
+    }
+
+    @Test
+    fun resourceDrawableUriUsesContextPackageNameAndDrawableEntryName() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val recentUri = BrowseTreeBuilder.resourceDrawableUri(context, R.drawable.ic_tab_recent)
+        val genresUri = BrowseTreeBuilder.resourceDrawableUri(context, R.drawable.ic_tab_genres)
+
+        assertEquals(
+            "android.resource://${context.packageName}/drawable/ic_tab_recent",
+            recentUri.toString()
+        )
+        assertEquals(
+            "android.resource://${context.packageName}/drawable/ic_tab_genres",
+            genresUri.toString()
+        )
     }
 
     @Test

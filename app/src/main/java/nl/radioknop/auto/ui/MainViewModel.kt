@@ -238,7 +238,9 @@ class MediaControllerPlaybackGateway(
     private val browseTreeBuilder = BrowseTreeBuilder(
         artworkAuthority = "${appContext.packageName}.artwork",
         recentTabTitle = appContext.getString(R.string.tab_recent),
-        genresTabTitle = appContext.getString(R.string.tab_genres)
+        genresTabTitle = appContext.getString(R.string.tab_genres),
+        recentTabIconUri = BrowseTreeBuilder.resourceDrawableUri(appContext, R.drawable.ic_tab_recent),
+        genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(appContext, R.drawable.ic_tab_genres)
     )
 
     private val _playbackState = MutableStateFlow(PlaybackUiState())
