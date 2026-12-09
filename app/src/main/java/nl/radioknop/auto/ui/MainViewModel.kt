@@ -59,6 +59,8 @@ data class MainUiState(
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
     val searchResults: List<Station> = emptyList(),
+    val isStationInfoOpen: Boolean = false,
+    val isAboutOpen: Boolean = false,
     val playback: PlaybackUiState = PlaybackUiState()
 )
 
@@ -112,11 +114,16 @@ class MainViewModel(
                     } else {
                         emptyList()
                     }
-                    val resolvedActive = playback.activeStation ?: recentState.lastPlayed
+                    val resolvedActive = enrichStation(
+                        station = playback.activeStation ?: recentState.lastPlayed,
+                        catalog = catalog,
+                        recentStations = recentState.recentStations
+                    )
                     current.copy(
                         catalogState = catalogState,
                         recentStations = recentState.recentStations,
                         searchResults = results,
+                        isStationInfoOpen = current.isStationInfoOpen && resolvedActive != null,
                         playback = playback.copy(activeStation = resolvedActive)
                     )
                 }
@@ -195,9 +202,39 @@ class MainViewModel(
         _uiState.update { it.copy(searchQuery = "", searchResults = emptyList()) }
     }
 
+    fun onOpenStationInfo() {
+        _uiState.update { current ->
+            if (current.playback.activeStation != null) {
+                current.copy(isStationInfoOpen = true, isAboutOpen = false)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun onDismissStationInfo() {
+        _uiState.update { it.copy(isStationInfoOpen = false) }
+    }
+
+    fun onOpenAbout() {
+        _uiState.update { it.copy(isAboutOpen = true, isStationInfoOpen = false) }
+    }
+
+    fun onDismissAbout() {
+        _uiState.update { it.copy(isAboutOpen = false) }
+    }
+
     fun onNavigateBack(): Boolean {
         val current = _uiState.value
         return when {
+            current.isStationInfoOpen -> {
+                _uiState.update { it.copy(isStationInfoOpen = false) }
+                true
+            }
+            current.isAboutOpen -> {
+                _uiState.update { it.copy(isAboutOpen = false) }
+                true
+            }
             current.isSearchOpen -> {
                 _uiState.update {
                     it.copy(isSearchOpen = false, searchQuery = "", searchResults = emptyList())
@@ -210,6 +247,24 @@ class MainViewModel(
             }
             else -> false
         }
+    }
+
+    private fun enrichStation(
+        station: Station?,
+        catalog: StationCatalog,
+        recentStations: List<Station>
+    ): Station? {
+        if (station == null) return null
+        val canonical = catalog.stationsById[station.id]
+            ?: recentStations.firstOrNull { it.id == station.id }
+            ?: return station
+        return station.copy(
+            name = canonical.name.ifBlank { station.name },
+            description = canonical.description.ifBlank { station.description },
+            streamUrl = station.streamUrl.ifBlank { canonical.streamUrl },
+            website = canonical.website.ifBlank { station.website },
+            genreId = station.genreId.ifBlank { canonical.genreId }
+        )
     }
 
     fun onRetryCatalogLoad() {

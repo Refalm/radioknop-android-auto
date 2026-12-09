@@ -51,6 +51,10 @@ class MainActivity : ComponentActivity() {
                     onTogglePlayStop = viewModel::onTogglePlayStop,
                     onSkipPrevious = viewModel::onSkipPrevious,
                     onSkipNext = viewModel::onSkipNext,
+                    onOpenStationInfo = viewModel::onOpenStationInfo,
+                    onDismissStationInfo = viewModel::onDismissStationInfo,
+                    onOpenAbout = viewModel::onOpenAbout,
+                    onDismissAbout = viewModel::onDismissAbout,
                     onRetry = viewModel::onRetryCatalogLoad,
                     faviconRepository = appContainer.stationFaviconRepository
                 )

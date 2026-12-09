@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,23 +19,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +51,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -52,16 +61,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import nl.radioknop.auto.BuildConfig
 import nl.radioknop.auto.R
 import nl.radioknop.auto.artwork.StationFaviconRepository
 import nl.radioknop.auto.data.CatalogState
@@ -85,11 +98,16 @@ fun RadioAppScreen(
     onTogglePlayStop: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onOpenStationInfo: () -> Unit = {},
+    onDismissStationInfo: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    onDismissAbout: () -> Unit = {},
     onRetry: () -> Unit,
     faviconRepository: StationFaviconRepository? = null
 ) {
     val catalog = (uiState.catalogState as? CatalogState.Ready)?.catalog
     val selectedGenre = uiState.selectedGenreId?.let { catalog?.genreById(it) }
+    val activeStation = uiState.playback.activeStation
 
     Scaffold(
         topBar = {
@@ -98,18 +116,19 @@ fun RadioAppScreen(
                 searchQuery = uiState.searchQuery,
                 selectedGenre = selectedGenre,
                 onOpenSearch = onOpenSearch,
+                onOpenAbout = onOpenAbout,
                 onSearchQueryChanged = onSearchQueryChanged,
                 onClearSearch = onClearSearch,
                 onNavigateBack = onNavigateBack
             )
         },
         bottomBar = {
-            val activeStation = uiState.playback.activeStation
             if (activeStation != null) {
                 NowPlayingBar(
                     playback = uiState.playback,
                     station = activeStation,
                     faviconRepository = faviconRepository,
+                    onOpenStationInfo = onOpenStationInfo,
                     onTogglePlayStop = onTogglePlayStop,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext
@@ -185,6 +204,19 @@ fun RadioAppScreen(
             }
         }
     }
+
+    if (uiState.isStationInfoOpen && activeStation != null) {
+        StationInfoBottomSheet(
+            playback = uiState.playback,
+            station = activeStation,
+            faviconRepository = faviconRepository,
+            onDismiss = onDismissStationInfo
+        )
+    }
+
+    if (uiState.isAboutOpen) {
+        AboutAppBottomSheet(onDismiss = onDismissAbout)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,6 +226,7 @@ private fun RadioknopTopBar(
     searchQuery: String,
     selectedGenre: Genre?,
     onOpenSearch: () -> Unit,
+    onOpenAbout: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onClearSearch: () -> Unit,
     onNavigateBack: () -> Unit
@@ -285,6 +318,14 @@ private fun RadioknopTopBar(
                         imageVector = Icons.Filled.Search,
                         contentDescription = stringResource(R.string.search_action)
                     )
+                }
+                if (selectedGenre == null) {
+                    IconButton(onClick = onOpenAbout) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = stringResource(R.string.about_action)
+                        )
+                    }
                 }
             }
         )
@@ -576,6 +617,7 @@ private fun NowPlayingBar(
     playback: PlaybackUiState,
     station: Station,
     faviconRepository: StationFaviconRepository?,
+    onOpenStationInfo: () -> Unit,
     onTogglePlayStop: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit
@@ -598,50 +640,63 @@ private fun NowPlayingBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.station_info_open),
+                            onClick = onOpenStationInfo
+                        )
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PreviewCoverImage(
-                    artworkUri = playback.artworkUri,
-                    fallbackWebsite = station.website,
-                    faviconRepository = faviconRepository,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 8.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.station_info_open),
+                            onClick = onOpenStationInfo
+                        )
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = station.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    PreviewCoverImage(
+                        artworkUri = playback.artworkUri,
+                        fallbackWebsite = station.website,
+                        faviconRepository = faviconRepository,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
                     )
-                    val subtitle = when {
-                        playback.isConnecting -> stringResource(R.string.status_connecting)
-                        !playback.liveTrackTitle.isNullOrBlank() -> playback.liveTrackTitle
-                        playback.isPlaying -> stringResource(R.string.status_playing)
-                        else -> stringResource(R.string.status_stopped)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = station.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitle = when {
+                            playback.isConnecting -> stringResource(R.string.status_connecting)
+                            !playback.liveTrackTitle.isNullOrBlank() -> playback.liveTrackTitle
+                            playback.isPlaying -> stringResource(R.string.status_playing)
+                            else -> stringResource(R.string.status_stopped)
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 IconButton(
@@ -675,6 +730,388 @@ private fun NowPlayingBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StationInfoBottomSheet(
+    playback: PlaybackUiState,
+    station: Station,
+    faviconRepository: StationFaviconRepository?,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val copiedMessage = stringResource(R.string.copied_to_clipboard)
+    val titleLabel = stringResource(R.string.station_info_now_playing_label)
+    val streamUrlLabel = stringResource(R.string.station_info_stream_url_label)
+    val websiteLabel = stringResource(R.string.station_info_website_label)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                StationInfoArtwork(
+                    artworkUri = playback.artworkUri,
+                    website = station.website,
+                    faviconRepository = faviconRepository,
+                    badgeBorderColor = MaterialTheme.colorScheme.surface
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 2.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = station.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (station.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        SelectionContainer {
+                            Text(
+                                text = station.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            val liveTitle = playback.liveTrackTitle?.takeIf { it.isNotBlank() }
+            val titleDisplayText = liveTitle ?: when {
+                playback.isConnecting -> stringResource(R.string.status_connecting)
+                playback.isPlaying -> stringResource(R.string.status_playing)
+                else -> stringResource(R.string.status_stopped)
+            }
+            StationInfoCard(
+                label = titleLabel,
+                value = titleDisplayText,
+                isValueMuted = liveTitle == null,
+                selectable = liveTitle != null,
+                actions = {
+                    if (liveTitle != null) {
+                        IconButton(
+                            onClick = {
+                                copyToClipboard(
+                                    context = context,
+                                    label = titleLabel,
+                                    text = liveTitle,
+                                    copiedMessage = copiedMessage
+                                )
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy_title),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            )
+
+            StationInfoCard(
+                label = streamUrlLabel,
+                value = station.streamUrl,
+                monospace = true,
+                selectable = true,
+                actions = {
+                    IconButton(
+                        onClick = {
+                            copyToClipboard(
+                                context = context,
+                                label = streamUrlLabel,
+                                text = station.streamUrl,
+                                copiedMessage = copiedMessage
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_stream_url),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            )
+
+            val website = station.website.trim()
+            if (website.isNotEmpty()) {
+                val canOpenWebsite = remember(website) { parseSafeWebsiteUri(website) != null }
+                StationInfoCard(
+                    label = websiteLabel,
+                    value = website,
+                    isLink = canOpenWebsite,
+                    selectable = !canOpenWebsite,
+                    onValueClick = if (canOpenWebsite) {
+                        { openWebsiteInBrowser(context, website) }
+                    } else {
+                        null
+                    },
+                    onValueClickLabel = if (canOpenWebsite) {
+                        stringResource(R.string.action_open_website)
+                    } else {
+                        null
+                    },
+                    actions = {
+                        if (canOpenWebsite) {
+                            IconButton(
+                                onClick = { openWebsiteInBrowser(context, website) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = stringResource(R.string.action_open_website),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                copyToClipboard(
+                                    context = context,
+                                    label = websiteLabel,
+                                    text = website,
+                                    copiedMessage = copiedMessage
+                                )
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy_website),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutAppBottomSheet(
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val copiedMessage = stringResource(R.string.copied_to_clipboard)
+    val websiteLabel = stringResource(R.string.station_info_website_label)
+    val telegramLabel = stringResource(R.string.about_telegram_label)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_radioknop_logo),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            StationInfoCard(
+                label = websiteLabel,
+                value = RADIOKNOP_WEBSITE_URL,
+                isLink = true,
+                onValueClick = { openWebsiteInBrowser(context, RADIOKNOP_WEBSITE_URL) },
+                onValueClickLabel = stringResource(R.string.action_open_website),
+                actions = {
+                    IconButton(
+                        onClick = { openWebsiteInBrowser(context, RADIOKNOP_WEBSITE_URL) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = stringResource(R.string.action_open_website),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            copyToClipboard(
+                                context = context,
+                                label = websiteLabel,
+                                text = RADIOKNOP_WEBSITE_URL,
+                                copiedMessage = copiedMessage
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_website),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            )
+
+            StationInfoCard(
+                label = telegramLabel,
+                value = RADIOKNOP_TELEGRAM_URL,
+                isLink = true,
+                onValueClick = { openWebsiteInBrowser(context, RADIOKNOP_TELEGRAM_URL) },
+                onValueClickLabel = stringResource(R.string.action_open_telegram),
+                actions = {
+                    IconButton(
+                        onClick = { openWebsiteInBrowser(context, RADIOKNOP_TELEGRAM_URL) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = stringResource(R.string.action_open_telegram),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            copyToClipboard(
+                                context = context,
+                                label = telegramLabel,
+                                text = RADIOKNOP_TELEGRAM_URL,
+                                copiedMessage = copiedMessage
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_telegram),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StationInfoCard(
+    label: String,
+    value: String,
+    isValueMuted: Boolean = false,
+    monospace: Boolean = false,
+    isLink: Boolean = false,
+    selectable: Boolean = false,
+    onValueClick: (() -> Unit)? = null,
+    onValueClickLabel: String? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (onValueClick != null) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = onValueClickLabel,
+                                onClick = onValueClick
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(end = 6.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                val valueTextColor = when {
+                    isLink -> MaterialTheme.colorScheme.primary
+                    isValueMuted -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                val valueStyle = if (monospace) {
+                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                }
+                val renderValue: @Composable () -> Unit = {
+                    Text(
+                        text = value,
+                        style = valueStyle,
+                        color = valueTextColor,
+                        textDecoration = if (isLink) TextDecoration.Underline else TextDecoration.None
+                    )
+                }
+                if (selectable) {
+                    SelectionContainer { renderValue() }
+                } else {
+                    renderValue()
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
+            )
         }
     }
 }

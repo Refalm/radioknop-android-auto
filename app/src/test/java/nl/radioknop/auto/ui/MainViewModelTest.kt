@@ -421,4 +421,140 @@ class MainViewModelTest {
         assertTrue(registeredWebsites.contains("https://www.1.fm"))
         assertTrue(registeredWebsites.contains("https://www.recent-only.nl"))
     }
+
+    @Test
+    fun stationInfoSheetOpensOnlyWhenActiveStationExistsAndClosesOnDismissOrBack() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "info_sheet.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val gateway = FakePlaybackGateway()
+
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+
+        // No active station -> must stay closed
+        viewModel.onOpenStationInfo()
+        assertFalse(viewModel.uiState.value.isStationInfoOpen)
+
+        val station = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://www.arrow.nl",
+            genreId = "rock"
+        )
+        viewModel.onSelectStation(station, PlaybackContext.Recent)
+        advanceUntilIdle()
+
+        viewModel.onOpenStationInfo()
+        assertTrue(viewModel.uiState.value.isStationInfoOpen)
+
+        viewModel.onDismissStationInfo()
+        assertFalse(viewModel.uiState.value.isStationInfoOpen)
+
+        viewModel.onOpenStationInfo()
+        assertTrue(viewModel.uiState.value.isStationInfoOpen)
+        assertTrue(viewModel.onNavigateBack())
+        assertFalse(viewModel.uiState.value.isStationInfoOpen)
+    }
+
+    @Test
+    fun enrichesActiveStationDescriptionAndWebsiteFromCatalog() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "enrich_catalog.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val catalogJson = """
+            {
+              "rock": [
+                {
+                  "name": "Arrow Classic Rock",
+                  "description": "Klassieke rock uit alle decennia.",
+                  "url": "https://stream.example.nl/arrow",
+                  "website": "https://www.arrow.nl"
+                }
+              ]
+            }
+        """.trimIndent()
+        val repo = StationRepository(
+            api = object : RadioknopApi {
+                override suspend fun fetchCatalogJson(): String = catalogJson
+            },
+            cacheStore = CatalogCacheStore(tempFolder.newFolder()),
+            parser = StationCatalogParser(),
+            ioDispatcher = testDispatcher
+        )
+
+        val playbackFlow = MutableStateFlow(PlaybackUiState())
+        val gateway = object : PlaybackGateway {
+            override val playbackState: StateFlow<PlaybackUiState> = playbackFlow.asStateFlow()
+            override fun playStation(station: Station, context: PlaybackContext) {}
+            override fun togglePlayStop() {}
+            override fun stop() {}
+            override fun skipNext() {}
+            override fun skipPrevious() {}
+        }
+
+        val viewModel = MainViewModel(
+            repository = repo,
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+
+        // Simulate MediaController reporting a station with missing website and track-overwritten description
+        playbackFlow.value = PlaybackUiState(
+            activeStation = Station(
+                id = stationIdFromUrl("https://stream.example.nl/arrow"),
+                name = "Arrow Classic Rock",
+                description = "Queen - Bohemian Rhapsody",
+                streamUrl = "https://stream.example.nl/arrow",
+                website = "",
+                genreId = ""
+            ),
+            liveTrackTitle = "Queen - Bohemian Rhapsody",
+            isPlaying = true
+        )
+        advanceUntilIdle()
+
+        val active = viewModel.uiState.value.playback.activeStation
+        assertEquals("Klassieke rock uit alle decennia.", active?.description)
+        assertEquals("https://www.arrow.nl", active?.website)
+        assertEquals("rock", active?.genreId)
+    }
+
+    @Test
+    fun aboutSheetOpensAndClosesOnDismissOrBack() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "about_sheet.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val gateway = FakePlaybackGateway()
+
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isAboutOpen)
+
+        viewModel.onOpenAbout()
+        assertTrue(viewModel.uiState.value.isAboutOpen)
+
+        viewModel.onDismissAbout()
+        assertFalse(viewModel.uiState.value.isAboutOpen)
+
+        viewModel.onOpenAbout()
+        assertTrue(viewModel.uiState.value.isAboutOpen)
+        assertTrue(viewModel.onNavigateBack())
+        assertFalse(viewModel.uiState.value.isAboutOpen)
+    }
 }
