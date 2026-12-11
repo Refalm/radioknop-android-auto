@@ -370,6 +370,53 @@ class StationFaviconRepositoryTest {
         }
     }
 
+    @Test
+    fun disablingMidFlightPreventsDuckDuckGoFallbackRequest() = runTest {
+        val dir = Files.createTempDirectory("fav_repo_privacy_3").toFile()
+        try {
+            val fetchEnabled = AtomicBoolean(true)
+            val googleStarted = CompletableDeferred<Unit>()
+            val allowGoogleFinish = CompletableDeferred<Unit>()
+            val requestedUrls = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val fetcher = object : ArtworkHttpFetcher {
+                override suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? {
+                    requestedUrls.add(url)
+                    if (url.contains("google.com")) {
+                        googleStarted.complete(Unit)
+                        allowGoogleFinish.await()
+                        // Simulate Google failing / returning null after user disabled artwork fetching
+                        return null
+                    }
+                    return encodePng(64, 64, Color.GREEN)
+                }
+            }
+            val registry = FaviconHostRegistry().apply {
+                registerStations(listOf(Station("1", "Test", "", "https://s/1", "https://fallback-test.nl", "g")))
+            }
+            val repo = StationFaviconRepository(
+                cacheDir = dir,
+                registry = registry,
+                fetcher = fetcher,
+                ioDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                isFetchEnabled = { fetchEnabled.get() }
+            )
+            val hash = FaviconHostNormalizer.hashForHost("fallback-test.nl")
+
+            val job = async { repo.resolveFaviconFile(hash) }
+            googleStarted.await()
+            fetchEnabled.set(false)
+            allowGoogleFinish.complete(Unit)
+
+            assertNull(job.await())
+            assertTrue(
+                "DuckDuckGo must NOT be requested after fetchArtwork was disabled mid-flight: $requestedUrls",
+                requestedUrls.none { it.contains("duckduckgo.com") }
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun encodePng(w: Int, h: Int, color: Int): ByteArray {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
         return ByteArrayOutputStream().use { out ->

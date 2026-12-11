@@ -1036,4 +1036,51 @@ class LiveRadioPlayerTest {
         forwarding.refreshMetadata()
         assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
     }
+
+    @Test
+    fun restoresFaviconUriWhenArtworkFetchReEnabledAfterStartingDisabled() {
+        val logoUri = Uri.parse("content://nl.radioknop.auto.artwork/logo")
+        val resolvedFaviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"e".repeat(32)}")
+        var artworkEnabled = false
+
+        val backing = RecordingBasePlayer()
+        // Playback started while fetchArtwork == false, so MediaItem has KEY_LOGO baked in
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(logoUri)
+                    .setExtras(
+                        android.os.Bundle().apply {
+                            putString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE, "https://nporadio1.nl")
+                        }
+                    )
+                    .build()
+            )
+            .build()
+
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            isArtworkFetchEnabled = { artworkEnabled },
+            fallbackArtworkUri = logoUri,
+            resolveEnabledStationArtworkUri = { meta ->
+                if (meta.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE) == "https://nporadio1.nl") {
+                    resolvedFaviconUri
+                } else {
+                    meta.artworkUri
+                }
+            },
+            onSkipStation = {}
+        )
+
+        assertEquals(logoUri, forwarding.mediaMetadata.artworkUri)
+
+        // Enabling artwork fetch later must resolve the station's favicon URI instead of staying stuck on logo
+        artworkEnabled = true
+        forwarding.refreshMetadata()
+        assertEquals(resolvedFaviconUri, forwarding.mediaMetadata.artworkUri)
+    }
 }

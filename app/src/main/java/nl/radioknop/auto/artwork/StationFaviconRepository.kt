@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,7 @@ class StationFaviconRepository(
 
     private val faviconsDir = File(cacheDir, FAVICONS_SUBDIR)
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<File?>>()
+    private val inFlightJobs = ConcurrentHashMap<String, Job>()
     private val diskLruLock = Any()
     private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -55,6 +57,11 @@ class StationFaviconRepository(
 
     suspend fun clearCache() {
         memoryCache.evictAll()
+        val jobs = inFlightJobs.entries.toList()
+        for ((key, job) in jobs) {
+            inFlightJobs.remove(key, job)
+            job.cancel()
+        }
         val pending = inFlight.entries.toList()
         for ((key, deferred) in pending) {
             inFlight.remove(key, deferred)
@@ -83,7 +90,7 @@ class StationFaviconRepository(
             val created = CompletableDeferred<File?>()
             val existing = inFlight.putIfAbsent(hostHash, created)
             val target = if (existing == null) {
-                repoScope.launch {
+                val job = repoScope.launch {
                     var result: File? = null
                     try {
                         result = fetchAndStoreFavicon(hostHash, host, timeoutMs)
@@ -92,9 +99,14 @@ class StationFaviconRepository(
                     } catch (_: Throwable) {
                         result = if (isFetchEnabled()) usableFileOnDisk(hostHash) else null
                     } finally {
+                        inFlightJobs.remove(hostHash)
                         inFlight.remove(hostHash, created)
                         created.complete(if (isFetchEnabled()) result else null)
                     }
+                }
+                inFlightJobs[hostHash] = job
+                if (!job.isActive) {
+                    inFlightJobs.remove(hostHash, job)
                 }
                 created
             } else {
@@ -196,6 +208,7 @@ class StationFaviconRepository(
         )
 
         for (url in urls) {
+            if (!isFetchEnabled()) return null
             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNano)
             val remainingMs = totalTimeoutMs - elapsedMs
             if (remainingMs <= 0L) break
@@ -206,6 +219,7 @@ class StationFaviconRepository(
                 callTimeoutMs = remainingMs
             ) ?: continue
 
+            if (!isFetchEnabled()) return null
             val rendered = ArtworkImageProcessor.decodeAndRenderFaviconCard(rawBytes)
             if (rendered != null) {
                 return rendered

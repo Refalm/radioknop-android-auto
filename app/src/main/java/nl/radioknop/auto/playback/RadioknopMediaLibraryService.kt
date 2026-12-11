@@ -35,6 +35,7 @@ import nl.radioknop.auto.artwork.FaviconHostRegistry
 import nl.radioknop.auto.data.CatalogState
 import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
+import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.PlaybackContext
 import nl.radioknop.auto.domain.RecentHistory
 import nl.radioknop.auto.domain.RecentSkipStepper
@@ -402,6 +403,15 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             },
             isArtworkFetchEnabled = container.isArtworkFetchEnabled,
             fallbackArtworkUri = ArtworkContentProvider.uriForIcon(artworkAuthority, ArtworkContentProvider.KEY_LOGO),
+            resolveEnabledStationArtworkUri = { stationMeta ->
+                val website = stationMeta.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE)
+                val normalizedHost = website?.let(FaviconHostNormalizer::normalize)
+                if (normalizedHost != null) {
+                    ArtworkContentProvider.uriForFavicon(artworkAuthority, normalizedHost.hash)
+                } else {
+                    stationMeta.artworkUri
+                }
+            },
             onSkipStation = { offset -> skipStation(offset) }
         )
         trackArtworkCoordinator = TrackArtworkCoordinator(

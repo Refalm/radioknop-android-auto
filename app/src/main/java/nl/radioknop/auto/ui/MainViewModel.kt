@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import nl.radioknop.auto.R
 import nl.radioknop.auto.data.AppSettings
 import nl.radioknop.auto.data.AppSettingsStore
@@ -95,6 +97,11 @@ class MainViewModel(
     private var lastPlaybackContext: PlaybackContext = PlaybackContext.Recent
     private var lastRegisteredCatalogStations: List<Station> = emptyList()
     private var lastRegisteredRecentStations: List<Station> = emptyList()
+    private val settingsMutex = Mutex()
+    private var autoPlaySeq = 0L
+    private var fetchArtworkSeq = 0L
+    private var pendingAutoPlayOnOpen: Boolean? = null
+    private var pendingFetchArtwork: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -125,6 +132,8 @@ class MainViewModel(
                     onRegisterStations(recentState.recentStations)
                 }
                 _uiState.update { current ->
+                    val effectiveAutoPlay = pendingAutoPlayOnOpen ?: settings.autoPlayOnOpen
+                    val effectiveFetchArtwork = pendingFetchArtwork ?: settings.fetchArtwork
                     val results = if (current.isSearchOpen && current.searchQuery.isNotBlank()) {
                         searchEngine.search(catalog, current.searchQuery)
                     } else {
@@ -140,20 +149,26 @@ class MainViewModel(
                         recentStations = recentState.recentStations,
                         searchResults = results,
                         isStationInfoOpen = current.isStationInfoOpen && resolvedActive != null,
-                        autoPlayOnOpen = settings.autoPlayOnOpen,
-                        fetchArtwork = settings.fetchArtwork,
+                        autoPlayOnOpen = effectiveAutoPlay,
+                        fetchArtwork = effectiveFetchArtwork,
                         playback = playback.copy(
                             activeStation = resolvedActive,
-                            artworkUri = if (settings.fetchArtwork) playback.artworkUri else null
+                            artworkUri = if (effectiveFetchArtwork) playback.artworkUri else null
                         )
                     )
                 }
 
                 if (!hasAttemptedColdStartResume) {
                     hasAttemptedColdStartResume = true
+                    val effectiveAutoPlay = pendingAutoPlayOnOpen ?: settings.autoPlayOnOpen
                     val lastPlayed = recentState.lastPlayed
                     val alreadyActive = playback.isPlaying || playback.isConnecting
-                    if (settings.autoPlayOnOpen && lastPlayed != null && !alreadyActive && !userStoppedManually) {
+                    if (!_uiState.value.isSettingsOpen &&
+                        effectiveAutoPlay &&
+                        lastPlayed != null &&
+                        !alreadyActive &&
+                        !userStoppedManually
+                    ) {
                         playbackGateway.playStation(lastPlayed, recentState.lastContext)
                     }
                 }
@@ -238,6 +253,7 @@ class MainViewModel(
     }
 
     fun onOpenSettings() {
+        hasAttemptedColdStartResume = true
         _uiState.update {
             it.copy(
                 isSettingsOpen = true,
@@ -255,13 +271,23 @@ class MainViewModel(
     }
 
     fun onSetAutoPlayOnOpen(enabled: Boolean) {
+        val seq = ++autoPlaySeq
+        pendingAutoPlayOnOpen = enabled
         _uiState.update { it.copy(autoPlayOnOpen = enabled) }
         viewModelScope.launch {
-            settingsStore.setAutoPlayOnOpen(enabled)
+            settingsMutex.withLock {
+                if (autoPlaySeq != seq) return@withLock
+                settingsStore.setAutoPlayOnOpen(enabled)
+                if (autoPlaySeq == seq) {
+                    pendingAutoPlayOnOpen = null
+                }
+            }
         }
     }
 
     fun onSetFetchArtwork(enabled: Boolean) {
+        val seq = ++fetchArtworkSeq
+        pendingFetchArtwork = enabled
         _uiState.update { current ->
             current.copy(
                 fetchArtwork = enabled,
@@ -269,9 +295,15 @@ class MainViewModel(
             )
         }
         viewModelScope.launch {
-            settingsStore.setFetchArtwork(enabled)
-            if (!enabled) {
-                onClearArtworkCache()
+            settingsMutex.withLock {
+                if (fetchArtworkSeq != seq) return@withLock
+                settingsStore.setFetchArtwork(enabled)
+                if (!enabled && fetchArtworkSeq == seq) {
+                    onClearArtworkCache()
+                }
+                if (fetchArtworkSeq == seq) {
+                    pendingFetchArtwork = null
+                }
             }
         }
     }

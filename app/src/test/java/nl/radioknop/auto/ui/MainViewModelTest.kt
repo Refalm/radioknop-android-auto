@@ -731,4 +731,126 @@ class MainViewModelTest {
         // Third Back returns false
         assertFalse(viewModel.onNavigateBack())
     }
+
+    @Test
+    fun openingSettingsBeforeColdStartSuppressesAutoResume() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "app_prefs_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val settingsStore = backgroundScope.createSettingsStore("app_prefs_settings.preferences_pb")
+
+        val saved = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://www.arrow.nl",
+            genreId = "rock"
+        )
+        recentStore.recordPlayed(saved, PlaybackContext.Recent)
+
+        val gateway = FakePlaybackGateway()
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            settingsStore = settingsStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        // Simulate ACTION_APPLICATION_PREFERENCES launching directly into Settings before first combine emission
+        viewModel.onOpenSettings()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isSettingsOpen)
+        assertTrue(
+            "Opening app directly into Settings must not auto-play radio audio",
+            gateway.playedCalls.isEmpty()
+        )
+    }
+
+    @Test
+    fun optimisticSwitchToggleSurvivesConcurrentPlaybackEmissionAndRapidToggleSkipsStaleClear() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "optimistic_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+
+        // Gated DataStore so first edit stays suspended deterministically while playback emits and user toggles back ON
+        val firstEditStarted = CompletableDeferred<Unit>()
+        val releaseFirstEdit = CompletableDeferred<Unit>()
+        val prefsFlow = MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+        var editCount = 0
+        val gatedDataStore = object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = prefsFlow
+            override suspend fun updateData(
+                transform: suspend (t: androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences
+            ): androidx.datastore.preferences.core.Preferences {
+                val callNum = ++editCount
+                if (callNum == 1) {
+                    firstEditStarted.complete(Unit)
+                    releaseFirstEdit.await()
+                }
+                val updated = transform(prefsFlow.value)
+                prefsFlow.value = updated
+                return updated
+            }
+        }
+        val settingsStore = AppSettingsStore(gatedDataStore)
+
+        val station = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://www.arrow.nl",
+            genreId = "rock"
+        )
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"a".repeat(32)}")
+        val playbackFlow = MutableStateFlow(
+            PlaybackUiState(
+                activeStation = station,
+                liveTrackTitle = "Queen - Radio Ga Ga",
+                isPlaying = true,
+                artworkUri = trackUri
+            )
+        )
+        val gateway = object : PlaybackGateway {
+            override val playbackState: StateFlow<PlaybackUiState> = playbackFlow.asStateFlow()
+            override fun playStation(station: Station, context: PlaybackContext) {}
+            override fun togglePlayStop() {}
+            override fun stop() {}
+            override fun skipNext() {}
+            override fun skipPrevious() {}
+        }
+
+        var clearCacheCalls = 0
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            settingsStore = settingsStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway,
+            onClearArtworkCache = { clearCacheCalls++ }
+        )
+        advanceUntilIdle()
+
+        // Toggle fetchArtwork OFF; first DataStore edit suspends on releaseFirstEdit
+        viewModel.onSetFetchArtwork(false)
+        firstEditStarted.await()
+
+        // Concurrent playback emission while DataStore still holds stale true must NOT revert UI state
+        playbackFlow.value = playbackFlow.value.copy(liveTrackTitle = "ABBA - Waterloo")
+        advanceUntilIdle()
+
+        assertFalse("Concurrent playback emission must not revert optimistic fetchArtwork=false", viewModel.uiState.value.fetchArtwork)
+        assertNull("Concurrent playback emission must not leak artworkUri while fetchArtwork=false", viewModel.uiState.value.playback.artworkUri)
+
+        // Rapidly toggle back ON while the OFF edit is still in flight, then let DataStore finish
+        viewModel.onSetFetchArtwork(true)
+        releaseFirstEdit.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.fetchArtwork)
+        assertEquals(trackUri, viewModel.uiState.value.playback.artworkUri)
+        assertEquals("Rapid OFF->ON toggle must skip stale cache clear", 0, clearCacheCalls)
+    }
 }
