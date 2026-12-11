@@ -2,16 +2,20 @@ package nl.radioknop.auto.ui
 
 import android.net.Uri
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import nl.radioknop.auto.data.AppSettingsStore
 import nl.radioknop.auto.data.CatalogCacheStore
 import nl.radioknop.auto.data.RadioknopApi
 import nl.radioknop.auto.data.RecentStationsStore
@@ -126,6 +130,12 @@ class MainViewModelTest {
         ioDispatcher = testDispatcher
     )
 
+    private fun CoroutineScope.createSettingsStore(fileName: String = "settings.preferences_pb"): AppSettingsStore {
+        val dsFile = File(tempFolder.newFolder(), fileName)
+        val dataStore = PreferenceDataStoreFactory.create(scope = this) { dsFile }
+        return AppSettingsStore(dataStore)
+    }
+
     @Test
     fun coldStartAutoResumesLastPlayedStationWhenIdle() = runTest(testDispatcher) {
         val dsFile = File(tempFolder.newFolder(), "recent.preferences_pb")
@@ -145,6 +155,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -177,6 +188,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = repo,
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -205,6 +217,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -224,6 +237,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -253,6 +267,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -304,6 +319,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -347,6 +363,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -410,6 +427,7 @@ class MainViewModelTest {
         MainViewModel(
             repository = repo,
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = FakePlaybackGateway(),
             onRegisterStations = { stations ->
@@ -432,6 +450,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -503,6 +522,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = repo,
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -539,6 +559,7 @@ class MainViewModelTest {
         val viewModel = MainViewModel(
             repository = createRepo(),
             recentStore = recentStore,
+            settingsStore = backgroundScope.createSettingsStore(),
             searchEngine = StationSearchEngine(),
             playbackGateway = gateway
         )
@@ -556,5 +577,158 @@ class MainViewModelTest {
         assertTrue(viewModel.uiState.value.isAboutOpen)
         assertTrue(viewModel.onNavigateBack())
         assertFalse(viewModel.uiState.value.isAboutOpen)
+    }
+
+    @Test
+    fun coldStartDoesNotAutoResumeWhenAutoPlaySettingIsDisabled() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "no_autoplay_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val settingsStore = backgroundScope.createSettingsStore("no_autoplay_settings.preferences_pb")
+        settingsStore.setAutoPlayOnOpen(false)
+
+        val saved = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://www.arrow.nl",
+            genreId = "rock"
+        )
+        recentStore.recordPlayed(saved, PlaybackContext.GenreContext("rock"))
+
+        val gateway = FakePlaybackGateway()
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            settingsStore = settingsStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+
+        advanceUntilIdle()
+
+        assertTrue("Must not auto-play when autoPlayOnOpen is disabled", gateway.playedCalls.isEmpty())
+        assertFalse(viewModel.uiState.value.autoPlayOnOpen)
+        assertFalse(viewModel.uiState.value.playback.isPlaying)
+        assertEquals("Arrow Classic Rock", viewModel.uiState.value.playback.activeStation?.name)
+
+        // Enabling autoplay in Settings while idle must NOT abruptly start playback
+        viewModel.onSetAutoPlayOnOpen(true)
+        settingsStore.settings.first { it.autoPlayOnOpen }
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.autoPlayOnOpen)
+        assertTrue("Re-enabling autoplay in Settings must wait until next launch", gateway.playedCalls.isEmpty())
+    }
+
+    @Test
+    fun disablingFetchArtworkMasksArtworkUriAndClearsCache() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "artwork_toggle_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val settingsStore = backgroundScope.createSettingsStore("artwork_toggle_settings.preferences_pb")
+
+        val station = Station(
+            id = stationIdFromUrl("https://stream.example.nl/arrow"),
+            name = "Arrow Classic Rock",
+            description = "Klassieke rock.",
+            streamUrl = "https://stream.example.nl/arrow",
+            website = "https://www.arrow.nl",
+            genreId = "rock"
+        )
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"a".repeat(32)}")
+        val playbackFlow = MutableStateFlow(
+            PlaybackUiState(
+                activeStation = station,
+                liveTrackTitle = "Queen - Radio Ga Ga",
+                isPlaying = true,
+                artworkUri = trackUri
+            )
+        )
+        val gateway = object : PlaybackGateway {
+            override val playbackState: StateFlow<PlaybackUiState> = playbackFlow.asStateFlow()
+            override fun playStation(station: Station, context: PlaybackContext) {}
+            override fun togglePlayStop() {}
+            override fun stop() {}
+            override fun skipNext() {}
+            override fun skipPrevious() {}
+        }
+
+        var clearCacheCalls = 0
+        val cacheCleared = CompletableDeferred<Unit>()
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            settingsStore = settingsStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway,
+            onClearArtworkCache = {
+                clearCacheCalls++
+                cacheCleared.complete(Unit)
+            }
+        )
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.fetchArtwork)
+        assertEquals(trackUri, viewModel.uiState.value.playback.artworkUri)
+
+        viewModel.onSetFetchArtwork(false)
+        cacheCleared.await()
+        settingsStore.settings.first { !it.fetchArtwork }
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.fetchArtwork)
+        assertNull(viewModel.uiState.value.playback.artworkUri)
+        assertEquals(1, clearCacheCalls)
+
+        viewModel.onSetFetchArtwork(true)
+        settingsStore.settings.first { it.fetchArtwork }
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.fetchArtwork)
+        assertEquals(trackUri, viewModel.uiState.value.playback.artworkUri)
+        assertEquals(1, clearCacheCalls)
+    }
+
+    @Test
+    fun settingsAndAboutBackNavigationReturnsFromAboutToSettingsToHome() = runTest(testDispatcher) {
+        val dsFile = File(tempFolder.newFolder(), "settings_nav_recent.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val recentStore = RecentStationsStore(dataStore)
+        val settingsStore = backgroundScope.createSettingsStore("settings_nav_settings.preferences_pb")
+        val gateway = FakePlaybackGateway()
+
+        val viewModel = MainViewModel(
+            repository = createRepo(),
+            recentStore = recentStore,
+            settingsStore = settingsStore,
+            searchEngine = StationSearchEngine(),
+            playbackGateway = gateway
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isSettingsOpen)
+
+        viewModel.onOpenSettings()
+        assertTrue(viewModel.uiState.value.isSettingsOpen)
+        assertFalse(viewModel.uiState.value.isAboutOpen)
+
+        // Opening About from Settings keeps Settings open underneath
+        viewModel.onOpenAbout()
+        assertTrue(viewModel.uiState.value.isSettingsOpen)
+        assertTrue(viewModel.uiState.value.isAboutOpen)
+
+        // First Back closes About and stays on Settings
+        assertTrue(viewModel.onNavigateBack())
+        assertFalse(viewModel.uiState.value.isAboutOpen)
+        assertTrue(viewModel.uiState.value.isSettingsOpen)
+
+        // Second Back closes Settings and returns Home
+        assertTrue(viewModel.onNavigateBack())
+        assertFalse(viewModel.uiState.value.isSettingsOpen)
+
+        // Third Back returns false
+        assertFalse(viewModel.onNavigateBack())
     }
 }

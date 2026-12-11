@@ -21,7 +21,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.radioknop.auto.R
+import nl.radioknop.auto.data.AppSettings
+import nl.radioknop.auto.data.AppSettingsStore
 import nl.radioknop.auto.data.CatalogState
+import nl.radioknop.auto.data.RecentStationsState
 import nl.radioknop.auto.data.RecentStationsStore
 import nl.radioknop.auto.data.StationRepository
 import nl.radioknop.auto.domain.PlaybackContext
@@ -60,16 +63,28 @@ data class MainUiState(
     val searchQuery: String = "",
     val searchResults: List<Station> = emptyList(),
     val isStationInfoOpen: Boolean = false,
+    val isSettingsOpen: Boolean = false,
     val isAboutOpen: Boolean = false,
+    val autoPlayOnOpen: Boolean = true,
+    val fetchArtwork: Boolean = true,
     val playback: PlaybackUiState = PlaybackUiState()
+)
+
+private data class CombinedMainData(
+    val catalogState: CatalogState,
+    val recentState: RecentStationsState,
+    val playback: PlaybackUiState,
+    val settings: AppSettings
 )
 
 class MainViewModel(
     private val repository: StationRepository,
     private val recentStore: RecentStationsStore,
+    private val settingsStore: AppSettingsStore,
     private val searchEngine: StationSearchEngine,
     private val playbackGateway: PlaybackGateway,
-    private val onRegisterStations: (Iterable<Station>) -> Unit = {}
+    private val onRegisterStations: (Iterable<Station>) -> Unit = {},
+    private val onClearArtworkCache: suspend () -> Unit = {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -90,10 +105,11 @@ class MainViewModel(
             combine(
                 repository.state,
                 recentStore.state,
-                playbackGateway.playbackState
-            ) { catalogState, recentState, playback ->
-                Triple(catalogState, recentState, playback)
-            }.collect { (catalogState, recentState, playback) ->
+                playbackGateway.playbackState,
+                settingsStore.settings
+            ) { catalogState, recentState, playback, settings ->
+                CombinedMainData(catalogState, recentState, playback, settings)
+            }.collect { (catalogState, recentState, playback, settings) ->
                 lastPlaybackContext = recentState.lastContext
                 val catalog = (catalogState as? CatalogState.Ready)?.catalog ?: StationCatalog.EMPTY
                 if (catalog.uniqueStations.isNotEmpty() &&
@@ -124,7 +140,12 @@ class MainViewModel(
                         recentStations = recentState.recentStations,
                         searchResults = results,
                         isStationInfoOpen = current.isStationInfoOpen && resolvedActive != null,
-                        playback = playback.copy(activeStation = resolvedActive)
+                        autoPlayOnOpen = settings.autoPlayOnOpen,
+                        fetchArtwork = settings.fetchArtwork,
+                        playback = playback.copy(
+                            activeStation = resolvedActive,
+                            artworkUri = if (settings.fetchArtwork) playback.artworkUri else null
+                        )
                     )
                 }
 
@@ -132,7 +153,7 @@ class MainViewModel(
                     hasAttemptedColdStartResume = true
                     val lastPlayed = recentState.lastPlayed
                     val alreadyActive = playback.isPlaying || playback.isConnecting
-                    if (lastPlayed != null && !alreadyActive && !userStoppedManually) {
+                    if (settings.autoPlayOnOpen && lastPlayed != null && !alreadyActive && !userStoppedManually) {
                         playbackGateway.playStation(lastPlayed, recentState.lastContext)
                     }
                 }
@@ -216,6 +237,45 @@ class MainViewModel(
         _uiState.update { it.copy(isStationInfoOpen = false) }
     }
 
+    fun onOpenSettings() {
+        _uiState.update {
+            it.copy(
+                isSettingsOpen = true,
+                isStationInfoOpen = false,
+                isAboutOpen = false,
+                isSearchOpen = false,
+                searchQuery = "",
+                searchResults = emptyList()
+            )
+        }
+    }
+
+    fun onCloseSettings() {
+        _uiState.update { it.copy(isSettingsOpen = false, isAboutOpen = false) }
+    }
+
+    fun onSetAutoPlayOnOpen(enabled: Boolean) {
+        _uiState.update { it.copy(autoPlayOnOpen = enabled) }
+        viewModelScope.launch {
+            settingsStore.setAutoPlayOnOpen(enabled)
+        }
+    }
+
+    fun onSetFetchArtwork(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(
+                fetchArtwork = enabled,
+                playback = if (enabled) current.playback else current.playback.copy(artworkUri = null)
+            )
+        }
+        viewModelScope.launch {
+            settingsStore.setFetchArtwork(enabled)
+            if (!enabled) {
+                onClearArtworkCache()
+            }
+        }
+    }
+
     fun onOpenAbout() {
         _uiState.update { it.copy(isAboutOpen = true, isStationInfoOpen = false) }
     }
@@ -233,6 +293,10 @@ class MainViewModel(
             }
             current.isAboutOpen -> {
                 _uiState.update { it.copy(isAboutOpen = false) }
+                true
+            }
+            current.isSettingsOpen -> {
+                _uiState.update { it.copy(isSettingsOpen = false) }
                 true
             }
             current.isSearchOpen -> {
@@ -276,13 +340,23 @@ class MainViewModel(
     class Factory(
         private val repository: StationRepository,
         private val recentStore: RecentStationsStore,
+        private val settingsStore: AppSettingsStore,
         private val searchEngine: StationSearchEngine,
         private val playbackGateway: PlaybackGateway,
-        private val onRegisterStations: (Iterable<Station>) -> Unit = {}
+        private val onRegisterStations: (Iterable<Station>) -> Unit = {},
+        private val onClearArtworkCache: suspend () -> Unit = {}
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MainViewModel(repository, recentStore, searchEngine, playbackGateway, onRegisterStations) as T
+            MainViewModel(
+                repository = repository,
+                recentStore = recentStore,
+                settingsStore = settingsStore,
+                searchEngine = searchEngine,
+                playbackGateway = playbackGateway,
+                onRegisterStations = onRegisterStations,
+                onClearArtworkCache = onClearArtworkCache
+            ) as T
     }
 }
 

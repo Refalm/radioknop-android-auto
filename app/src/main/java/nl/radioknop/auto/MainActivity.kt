@@ -21,9 +21,11 @@ class MainActivity : ComponentActivity() {
         MainViewModel.Factory(
             repository = appContainer.stationRepository,
             recentStore = appContainer.recentStationsStore,
+            settingsStore = appContainer.appSettingsStore,
             searchEngine = appContainer.searchEngine,
             playbackGateway = appContainer.playbackGateway,
-            onRegisterStations = appContainer.faviconHostRegistry::registerStations
+            onRegisterStations = appContainer.faviconHostRegistry::registerStations,
+            onClearArtworkCache = appContainer::clearArtworkCaches
         )
     }
 
