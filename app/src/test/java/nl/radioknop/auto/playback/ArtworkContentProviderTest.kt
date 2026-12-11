@@ -3,6 +3,7 @@ package nl.radioknop.auto.playback
 import android.content.pm.ProviderInfo
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import nl.radioknop.auto.RadioknopApplication
 import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.Station
@@ -213,6 +214,67 @@ class ArtworkContentProviderTest {
             } catch (_: FileNotFoundException) {
                 // expected
             }
+        }
+    }
+
+    @Test
+    fun fallsBackToLogoForFaviconAndTrackWhenArtworkFetchIsDisabled() {
+        val context = ApplicationProvider.getApplicationContext<RadioknopApplication>()
+        val authority = "nl.radioknop.auto.artwork"
+        val info = ProviderInfo().apply { this.authority = authority }
+        val provider = Robolectric.buildContentProvider(ArtworkContentProvider::class.java)
+            .create(info)
+            .get()
+
+        val validHost = "privacy-provider.nl"
+        val validFaviconHash = FaviconHostNormalizer.hashForHost(validHost)
+        context.container.faviconHostRegistry.registerStations(
+            listOf(
+                Station(
+                    id = "priv",
+                    name = "Privacy FM",
+                    description = "Test",
+                    streamUrl = "https://stream.example.nl/priv",
+                    website = "https://$validHost",
+                    genreId = "pop"
+                )
+            )
+        )
+        val faviconBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 4, 5, 6)
+        File(context.cacheDir, "artwork/favicons/v1/$validFaviconHash.png").apply {
+            parentFile?.mkdirs()
+            writeBytes(faviconBytes)
+            setLastModified(System.currentTimeMillis())
+        }
+        val validTrackHash = "11223344556677889900aabbccddeeff"
+        val trackBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+        File(context.cacheDir, "artwork/tracks/v1/$validTrackHash.jpg").apply {
+            parentFile?.mkdirs()
+            writeBytes(trackBytes)
+        }
+
+        val faviconUri = ArtworkContentProvider.uriForFavicon(authority, validFaviconHash)
+        val trackUri = ArtworkContentProvider.uriForTrack(authority, validTrackHash)
+        val logoBytes = provider.openFile(
+            ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO),
+            "r"
+        ).use { pfd -> FileInputStream(pfd.fileDescriptor).readBytes() }
+
+        runBlocking { context.container.appSettingsStore.setFetchArtwork(false) }
+        try {
+            assertEquals(ArtworkContentProvider.MIME_PNG, provider.getType(faviconUri))
+            assertEquals(ArtworkContentProvider.MIME_PNG, provider.getType(trackUri))
+
+            val servedFavicon = provider.openFile(faviconUri, "r").use { pfd ->
+                FileInputStream(pfd.fileDescriptor).readBytes()
+            }
+            val servedTrack = provider.openFile(trackUri, "r").use { pfd ->
+                FileInputStream(pfd.fileDescriptor).readBytes()
+            }
+            assertArrayEquals(logoBytes, servedFavicon)
+            assertArrayEquals(logoBytes, servedTrack)
+        } finally {
+            runBlocking { context.container.appSettingsStore.setFetchArtwork(true) }
         }
     }
 }

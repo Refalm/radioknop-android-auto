@@ -987,4 +987,53 @@ class LiveRadioPlayerTest {
         assertNull(forwarding.currentMediaItem)
         assertNull(trackNotifications.last().third)
     }
+
+    @Test
+    fun masksArtworkUriToFallbackLogoWhenArtworkFetchDisabledAndRefreshesMetadata() {
+        val faviconUri = Uri.parse("content://nl.radioknop.auto.artwork/favicon/${"a".repeat(32)}")
+        val trackUri = Uri.parse("content://nl.radioknop.auto.artwork/track/${"b".repeat(32)}")
+        val logoUri = Uri.parse("content://nl.radioknop.auto.artwork/logo")
+        var artworkEnabled = true
+
+        val backing = RecordingBasePlayer()
+        backing.currentItem = MediaItem.Builder()
+            .setMediaId("station:test1")
+            .setUri(Uri.parse("https://stream.example.nl/radio1"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("NPO Radio 1")
+                    .setSubtitle("Nieuws en sport.")
+                    .setArtworkUri(faviconUri)
+                    .build()
+            )
+            .build()
+
+        val forwarding = StopOnPauseForwardingPlayer(
+            player = backing,
+            isArtworkFetchEnabled = { artworkEnabled },
+            fallbackArtworkUri = logoUri,
+            onSkipStation = {}
+        )
+        val observedMetadata = mutableListOf<MediaMetadata>()
+        forwarding.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                observedMetadata.add(mediaMetadata)
+            }
+        })
+
+        forwarding.setActiveTrackArtworkUri(trackUri)
+        assertEquals(trackUri, forwarding.mediaMetadata.artworkUri)
+
+        // Disabling artwork fetch masks both track and favicon URIs to fallbackLogoUri on refreshMetadata()
+        artworkEnabled = false
+        forwarding.refreshMetadata()
+        assertEquals(logoUri, forwarding.mediaMetadata.artworkUri)
+        assertEquals(logoUri, observedMetadata.last().artworkUri)
+
+        // Re-enabling restores artwork URI on refreshMetadata()
+        artworkEnabled = true
+        forwarding.setActiveTrackArtworkUri(null)
+        forwarding.refreshMetadata()
+        assertEquals(faviconUri, forwarding.mediaMetadata.artworkUri)
+    }
 }

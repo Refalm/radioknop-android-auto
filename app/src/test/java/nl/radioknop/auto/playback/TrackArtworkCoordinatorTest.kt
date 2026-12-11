@@ -132,4 +132,74 @@ class TrackArtworkCoordinatorTest {
             emitted.last()?.toString()
         )
     }
+
+    @Test
+    fun skipsLookupWhenFetchIsDisabledAndResolvesWhenReEnabled() = runTest {
+        var fetchEnabled = false
+        var resolveCalls = 0
+        val emitted = mutableListOf<Uri?>()
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { _, _ ->
+                resolveCalls++
+                "f".repeat(32)
+            },
+            onArtworkChanged = { emitted.add(it) },
+            isFetchEnabled = { fetchEnabled }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+        assertEquals(0, resolveCalls)
+        assertEquals(emptyList<Uri?>(), emitted)
+
+        // Re-enabling resolves the currently playing live track immediately
+        fetchEnabled = true
+        coordinator.onFetchEnabledChanged(true)
+        advanceUntilIdle()
+        assertEquals(1, resolveCalls)
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"f".repeat(32)}",
+            emitted.last()?.toString()
+        )
+    }
+
+    @Test
+    fun disablingFetchCancelsInFlightAndClearsActiveArtwork() = runTest {
+        var fetchEnabled = true
+        val emitted = mutableListOf<Uri?>()
+        val pending = CompletableDeferred<String?>()
+        val coordinator = TrackArtworkCoordinator(
+            scope = this,
+            artworkAuthority = "nl.radioknop.auto.artwork",
+            resolveHash = { title, _ ->
+                if (title.contains("Queen")) "a".repeat(32) else pending.await()
+            },
+            onArtworkChanged = { emitted.add(it) },
+            isFetchEnabled = { fetchEnabled }
+        )
+
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "Queen - Radio Ga Ga")
+        advanceUntilIdle()
+        assertEquals(
+            "content://nl.radioknop.auto.artwork/track/${"a".repeat(32)}",
+            emitted.last()?.toString()
+        )
+
+        // Disabling while track artwork is shown clears it immediately
+        fetchEnabled = false
+        coordinator.onFetchEnabledChanged(false)
+        assertNull(emitted.last())
+
+        // Re-enable, start slow lookup, then disable mid-flight -> late completion must be ignored
+        fetchEnabled = true
+        coordinator.onFetchEnabledChanged(true)
+        coordinator.onLiveTrackChanged("st1", "Radio 2", "ABBA - Waterloo")
+        fetchEnabled = false
+        coordinator.onFetchEnabledChanged(false)
+        pending.complete("b".repeat(32))
+        advanceUntilIdle()
+        assertNull(emitted.last())
+    }
 }

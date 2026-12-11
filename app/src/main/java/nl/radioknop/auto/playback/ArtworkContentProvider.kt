@@ -44,6 +44,9 @@ class ArtworkContentProvider : ContentProvider() {
             is ArtworkRoute.StaticIcon -> openStaticIcon(ctx, route.key, route.resId)
             is ArtworkRoute.Favicon -> {
                 val container = (ctx.applicationContext as? RadioknopApplication)?.containerOrNull()
+                if (container?.appSettingsStore?.currentSettingsBlocking()?.fetchArtwork == false) {
+                    return openStaticIcon(ctx, KEY_LOGO, R.drawable.ic_radioknop_logo)
+                }
                 val faviconFile = container?.stationFaviconRepository?.resolveFaviconFileBlocking(
                     hostHash = route.hostHash,
                     timeoutMs = FAVICON_RESOLVE_TIMEOUT_MS
@@ -81,6 +84,9 @@ class ArtworkContentProvider : ContentProvider() {
 
     private fun resolveCachedTrackFile(ctx: Context, trackHash: String): File? {
         val container = (ctx.applicationContext as? RadioknopApplication)?.containerOrNull()
+        if (container?.appSettingsStore?.currentSettingsBlocking()?.fetchArtwork == false) {
+            return null
+        }
         val fromRepo = container?.trackArtworkRepository?.getCachedTrackFile(trackHash)
         if (fromRepo != null && fromRepo.isFile && fromRepo.length() > 0L) {
             return fromRepo

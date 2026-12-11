@@ -287,7 +287,8 @@ class MainViewModel(
 }
 
 class MediaControllerPlaybackGateway(
-    private val appContext: Context
+    private val appContext: Context,
+    private val isArtworkFetchEnabled: () -> Boolean = { true }
 ) : PlaybackGateway {
 
     private val browseTreeBuilder = BrowseTreeBuilder(
@@ -295,7 +296,8 @@ class MediaControllerPlaybackGateway(
         recentTabTitle = appContext.getString(R.string.tab_recent),
         genresTabTitle = appContext.getString(R.string.tab_genres),
         recentTabIconUri = BrowseTreeBuilder.resourceDrawableUri(appContext, R.drawable.ic_tab_recent),
-        genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(appContext, R.drawable.ic_tab_genres)
+        genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(appContext, R.drawable.ic_tab_genres),
+        isArtworkFetchEnabled = isArtworkFetchEnabled
     )
 
     private val _playbackState = MutableStateFlow(PlaybackUiState())

@@ -47,7 +47,8 @@ class BrowseTreeBuilder(
     private val genresTabIconUri: Uri = resourceDrawableUri(
         packageName = artworkAuthority.removeSuffix(".artwork"),
         drawableName = DRAWABLE_TAB_GENRES
-    )
+    ),
+    private val isArtworkFetchEnabled: () -> Boolean = { true }
 ) {
     fun buildRootItem(isRecentRequest: Boolean): MediaItem {
         val id = if (isRecentRequest) BrowseIds.RECENT_ROOT else BrowseIds.ROOT
@@ -137,7 +138,11 @@ class BrowseTreeBuilder(
 
     fun buildPlayableStationItem(station: Station, contextGenreId: String? = null): MediaItem {
         val streamUri = Uri.parse(station.streamUrl)
-        val normalizedHost = FaviconHostNormalizer.normalize(station.website)
+        val normalizedHost = if (isArtworkFetchEnabled()) {
+            FaviconHostNormalizer.normalize(station.website)
+        } else {
+            null
+        }
         val artworkUri = if (normalizedHost != null) {
             ArtworkContentProvider.uriForFavicon(artworkAuthority, normalizedHost.hash)
         } else {

@@ -23,6 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
@@ -365,7 +367,8 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
             recentTabTitle = getString(R.string.tab_recent),
             genresTabTitle = getString(R.string.tab_genres),
             recentTabIconUri = BrowseTreeBuilder.resourceDrawableUri(this, R.drawable.ic_tab_recent),
-            genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(this, R.drawable.ic_tab_genres)
+            genresTabIconUri = BrowseTreeBuilder.resourceDrawableUri(this, R.drawable.ic_tab_genres),
+            isArtworkFetchEnabled = container.isArtworkFetchEnabled
         )
 
         val exoPlayer = LiveRadioPlayerFactory.createExoPlayer(this, container.sharedHttpClient)
@@ -397,13 +400,16 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
                     trackArtworkCoordinator.onLiveTrackChanged(stationId, stationName, rawTitle)
                 }
             },
+            isArtworkFetchEnabled = container.isArtworkFetchEnabled,
+            fallbackArtworkUri = ArtworkContentProvider.uriForIcon(artworkAuthority, ArtworkContentProvider.KEY_LOGO),
             onSkipStation = { offset -> skipStation(offset) }
         )
         trackArtworkCoordinator = TrackArtworkCoordinator(
             scope = serviceScope,
             artworkAuthority = artworkAuthority,
             resolveHash = container.trackArtworkRepository::resolveTrackArtworkHash,
-            onArtworkChanged = forwardingPlayer::setActiveTrackArtworkUri
+            onArtworkChanged = forwardingPlayer::setActiveTrackArtworkUri,
+            isFetchEnabled = container.isArtworkFetchEnabled
         )
 
         exoPlayer.addListener(object : Player.Listener {
@@ -506,6 +512,31 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
                     mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_RECENT, ids.size, null)
                 }
             }
+        }
+
+        // React to artwork privacy setting toggles across Android Auto and media notification
+        serviceScope.launch {
+            var previousFetchArtwork: Boolean? = null
+            container.appSettingsStore.settings
+                .map { it.fetchArtwork }
+                .distinctUntilChanged()
+                .collect { fetchArtwork ->
+                    val changed = previousFetchArtwork != null && previousFetchArtwork != fetchArtwork
+                    previousFetchArtwork = fetchArtwork
+                    if (changed) {
+                        trackArtworkCoordinator.onFetchEnabledChanged(fetchArtwork)
+                        forwardingPlayer.refreshMetadata()
+                        val recentCount = container.recentStationsStore.currentState().recentStations.size
+                        mediaLibrarySession?.notifyChildrenChanged(BrowseIds.TAB_RECENT, recentCount, null)
+                        container.stationRepository.currentCatalogOrNull()?.genres?.forEach { genre ->
+                            mediaLibrarySession?.notifyChildrenChanged(
+                                BrowseIds.genreId(genre.id),
+                                genre.stations.size,
+                                null
+                            )
+                        }
+                    }
+                }
         }
     }
 

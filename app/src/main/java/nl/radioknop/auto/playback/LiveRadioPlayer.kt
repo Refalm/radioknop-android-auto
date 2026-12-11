@@ -130,6 +130,8 @@ class StopOnPauseForwardingPlayer(
     private val onUserPauseOrStop: () -> Unit = {},
     private val onSelectQueueItem: ((mediaItemIndex: Int) -> Unit)? = null,
     private val onLiveTrackChanged: (stationId: String?, stationName: String?, rawTitle: String?) -> Unit = { _, _, _ -> },
+    private val isArtworkFetchEnabled: () -> Boolean = { true },
+    private val fallbackArtworkUri: Uri? = null,
     private val onSkipStation: (offset: Int) -> Unit
 ) : ForwardingPlayer(player) {
 
@@ -416,6 +418,10 @@ class StopOnPauseForwardingPlayer(
         notifyListenersMetadataChanged()
     }
 
+    fun refreshMetadata() {
+        notifyListenersMetadataChanged()
+    }
+
     override fun getMediaMetadata(): MediaMetadata =
         transformMediaMetadata(super.getMediaMetadata())
 
@@ -588,12 +594,18 @@ class StopOnPauseForwardingPlayer(
         val fallbackSubtitle = stationMeta.subtitle?.toString()?.takeIf { it.isNotBlank() }
         val displaySubtitle = dynamicTitle ?: fallbackSubtitle
 
+        val artworkUri = if (isArtworkFetchEnabled()) {
+            activeTrackArtworkUri ?: stationMeta.artworkUri ?: rawMetadata.artworkUri
+        } else {
+            fallbackArtworkUri ?: stationMeta.artworkUri ?: rawMetadata.artworkUri
+        }
+
         return rawMetadata.buildUpon()
             .setTitle(stationName)
             .setStation(stationName)
             .setSubtitle(displaySubtitle)
             .setArtist(displaySubtitle)
-            .setArtworkUri(activeTrackArtworkUri ?: stationMeta.artworkUri ?: rawMetadata.artworkUri)
+            .setArtworkUri(artworkUri)
             .build()
     }
 }

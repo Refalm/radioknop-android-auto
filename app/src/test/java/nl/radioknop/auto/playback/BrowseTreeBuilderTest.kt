@@ -161,4 +161,25 @@ class BrowseTreeBuilderTest {
             invalidFallbackItem.mediaMetadata.artworkUri
         )
     }
+
+    @Test
+    fun usesLogoArtworkUriWhenArtworkFetchIsDisabled() {
+        val authority = "nl.radioknop.auto.artwork"
+        val privateBuilder = BrowseTreeBuilder(
+            artworkAuthority = authority,
+            recentTabTitle = "Recent",
+            genresTabTitle = "Genres",
+            isArtworkFetchEnabled = { false }
+        )
+
+        val item = privateBuilder.buildPlayableStationItem(station)
+        assertEquals(
+            ArtworkContentProvider.uriForIcon(authority, ArtworkContentProvider.KEY_LOGO),
+            item.mediaMetadata.artworkUri
+        )
+        assertEquals(
+            "https://nporadio1.nl",
+            item.mediaMetadata.extras?.getString(BrowseTreeBuilder.EXTRA_STATION_WEBSITE)
+        )
+    }
 }
