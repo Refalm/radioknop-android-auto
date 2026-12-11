@@ -35,6 +35,12 @@
     <string name="about_telegram_label">Telegram channel</string>
     <string name="action_open_telegram">Open Telegram channel</string>
     <string name="action_copy_telegram">Copy Telegram link</string>
+    <string name="settings_action">Settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_autoplay_title">Autoplay on open</string>
+    <string name="settings_autoplay_summary">Automatically resume the last played station when opening the app</string>
+    <string name="settings_artwork_title">Fetch station icons and album covers</string>
+    <string name="settings_artwork_summary">Fetches icons and covers from external services (Google, DuckDuckGo, Apple and Deezer) for phone and Android Auto. Turning this off clears the local cache.</string>
     <plurals name="station_count">
         <item quantity="one">%1$d station</item>
         <item quantity="other">%1$d stations</item>

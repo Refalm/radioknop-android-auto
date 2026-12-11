@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -36,15 +37,19 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -100,6 +105,9 @@ fun RadioAppScreen(
     onSkipNext: () -> Unit,
     onOpenStationInfo: () -> Unit = {},
     onDismissStationInfo: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onSetAutoPlayOnOpen: (Boolean) -> Unit = {},
+    onSetFetchArtwork: (Boolean) -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onDismissAbout: () -> Unit = {},
     onRetry: () -> Unit,
@@ -108,26 +116,28 @@ fun RadioAppScreen(
     val catalog = (uiState.catalogState as? CatalogState.Ready)?.catalog
     val selectedGenre = uiState.selectedGenreId?.let { catalog?.genreById(it) }
     val activeStation = uiState.playback.activeStation
+    val effectiveFaviconRepository = if (uiState.fetchArtwork) faviconRepository else null
 
     Scaffold(
         topBar = {
             RadioknopTopBar(
+                isSettingsOpen = uiState.isSettingsOpen,
                 isSearchOpen = uiState.isSearchOpen,
                 searchQuery = uiState.searchQuery,
                 selectedGenre = selectedGenre,
                 onOpenSearch = onOpenSearch,
-                onOpenAbout = onOpenAbout,
+                onOpenSettings = onOpenSettings,
                 onSearchQueryChanged = onSearchQueryChanged,
                 onClearSearch = onClearSearch,
                 onNavigateBack = onNavigateBack
             )
         },
         bottomBar = {
-            if (activeStation != null) {
+            if (!uiState.isSettingsOpen && activeStation != null) {
                 NowPlayingBar(
                     playback = uiState.playback,
                     station = activeStation,
-                    faviconRepository = faviconRepository,
+                    faviconRepository = effectiveFaviconRepository,
                     onOpenStationInfo = onOpenStationInfo,
                     onTogglePlayStop = onTogglePlayStop,
                     onSkipPrevious = onSkipPrevious,
@@ -142,13 +152,23 @@ fun RadioAppScreen(
                 .padding(innerPadding)
         ) {
             when {
+                uiState.isSettingsOpen -> {
+                    SettingsContent(
+                        autoPlayOnOpen = uiState.autoPlayOnOpen,
+                        fetchArtwork = uiState.fetchArtwork,
+                        onSetAutoPlayOnOpen = onSetAutoPlayOnOpen,
+                        onSetFetchArtwork = onSetFetchArtwork,
+                        onOpenAbout = onOpenAbout
+                    )
+                }
+
                 uiState.isSearchOpen -> {
                     SearchResultsList(
                         query = uiState.searchQuery,
                         results = uiState.searchResults,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
-                        faviconRepository = faviconRepository,
+                        faviconRepository = effectiveFaviconRepository,
                         onSelectStation = { station ->
                             onSelectStation(station, PlaybackContext.Recent)
                         }
@@ -177,7 +197,7 @@ fun RadioAppScreen(
                         genre = selectedGenre,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
-                        faviconRepository = faviconRepository,
+                        faviconRepository = effectiveFaviconRepository,
                         onSelectStation = { station ->
                             onSelectStation(station, PlaybackContext.GenreContext(selectedGenre.id))
                         }
@@ -192,7 +212,7 @@ fun RadioAppScreen(
                         isCatalogError = uiState.catalogState is CatalogState.Error,
                         activeStationId = uiState.playback.activeStation?.id,
                         isPlaying = uiState.playback.isPlaying,
-                        faviconRepository = faviconRepository,
+                        faviconRepository = effectiveFaviconRepository,
                         onSelectRecentStation = { station ->
                             onSelectStation(station, PlaybackContext.Recent)
                         },
@@ -209,7 +229,7 @@ fun RadioAppScreen(
         StationInfoBottomSheet(
             playback = uiState.playback,
             station = activeStation,
-            faviconRepository = faviconRepository,
+            faviconRepository = effectiveFaviconRepository,
             onDismiss = onDismissStationInfo
         )
     }
@@ -222,15 +242,41 @@ fun RadioAppScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RadioknopTopBar(
+    isSettingsOpen: Boolean,
     isSearchOpen: Boolean,
     searchQuery: String,
     selectedGenre: Genre?,
     onOpenSearch: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onClearSearch: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
+    if (isSettingsOpen) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
+            navigationIcon = {
+                IconButton(onClick = onNavigateBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.navigate_back)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        )
+        return
+    }
+
     if (isSearchOpen) {
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) {
@@ -320,16 +366,111 @@ private fun RadioknopTopBar(
                     )
                 }
                 if (selectedGenre == null) {
-                    IconButton(onClick = onOpenAbout) {
+                    IconButton(onClick = onOpenSettings) {
                         Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = stringResource(R.string.about_action)
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.settings_action)
                         )
                     }
                 }
             }
         )
     }
+}
+
+@Composable
+private fun SettingsContent(
+    autoPlayOnOpen: Boolean,
+    fetchArtwork: Boolean,
+    onSetAutoPlayOnOpen: (Boolean) -> Unit,
+    onSetFetchArtwork: (Boolean) -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(vertical = 8.dp)
+    ) {
+        SwitchSettingsItem(
+            title = stringResource(R.string.settings_autoplay_title),
+            summary = stringResource(R.string.settings_autoplay_summary),
+            checked = autoPlayOnOpen,
+            onCheckedChange = onSetAutoPlayOnOpen
+        )
+        SwitchSettingsItem(
+            title = stringResource(R.string.settings_artwork_title),
+            summary = stringResource(R.string.settings_artwork_summary),
+            checked = fetchArtwork,
+            onCheckedChange = onSetFetchArtwork
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        ListItem(
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.about_action),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            },
+            supportingContent = {
+                Text(
+                    text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onOpenAbout)
+        )
+    }
+}
+
+@Composable
+private fun SwitchSettingsItem(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+        },
+        supportingContent = {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+    )
 }
 
 @Composable

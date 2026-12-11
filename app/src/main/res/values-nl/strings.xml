@@ -35,6 +35,12 @@
     <string name="about_telegram_label">Telegram-kanaal</string>
     <string name="action_open_telegram">Telegram-kanaal openen</string>
     <string name="action_copy_telegram">Telegram-link kopiëren</string>
+    <string name="settings_action">Instellingen</string>
+    <string name="settings_title">Instellingen</string>
+    <string name="settings_autoplay_title">Automatisch afspelen bij openen</string>
+    <string name="settings_autoplay_summary">Hervat direct de laatst beluisterde zender wanneer je de app opent</string>
+    <string name="settings_artwork_title">Zendericonen en albumhoezen ophalen</string>
+    <string name="settings_artwork_summary">Haalt iconen en hoezen op via externe diensten (Google, DuckDuckGo, Apple en Deezer) voor telefoon en Android Auto. Bij uitschakelen wordt de lokale cache gewist.</string>
     <plurals name="station_count">
         <item quantity="one">%1$d zender</item>
         <item quantity="other">%1$d zenders</item>

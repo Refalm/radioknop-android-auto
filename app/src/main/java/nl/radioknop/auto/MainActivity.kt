@@ -1,5 +1,6 @@
 package nl.radioknop.auto
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -33,11 +34,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_APPLICATION_PREFERENCES) {
+            viewModel.onOpenSettings()
+        }
+
         setContent {
             RadioknopTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-                BackHandler(enabled = uiState.isSearchOpen || uiState.selectedGenreId != null) {
+                BackHandler(
+                    enabled = uiState.isSearchOpen || uiState.selectedGenreId != null || uiState.isSettingsOpen
+                ) {
                     viewModel.onNavigateBack()
                 }
 
@@ -55,12 +62,23 @@ class MainActivity : ComponentActivity() {
                     onSkipNext = viewModel::onSkipNext,
                     onOpenStationInfo = viewModel::onOpenStationInfo,
                     onDismissStationInfo = viewModel::onDismissStationInfo,
+                    onOpenSettings = viewModel::onOpenSettings,
+                    onSetAutoPlayOnOpen = viewModel::onSetAutoPlayOnOpen,
+                    onSetFetchArtwork = viewModel::onSetFetchArtwork,
                     onOpenAbout = viewModel::onOpenAbout,
                     onDismissAbout = viewModel::onDismissAbout,
                     onRetry = viewModel::onRetryCatalogLoad,
                     faviconRepository = appContainer.stationFaviconRepository
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_APPLICATION_PREFERENCES) {
+            viewModel.onOpenSettings()
         }
     }
 
