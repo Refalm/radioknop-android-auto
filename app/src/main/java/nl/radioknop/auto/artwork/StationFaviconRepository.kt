@@ -25,7 +25,8 @@ class StationFaviconRepository(
     private val registry: FaviconHostRegistry,
     private val fetcher: ArtworkHttpFetcher,
     private val clockMillis: () -> Long = System::currentTimeMillis,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val isFetchEnabled: () -> Boolean = { true }
 ) {
 
     private val faviconsDir = File(cacheDir, FAVICONS_SUBDIR)
@@ -39,22 +40,40 @@ class StationFaviconRepository(
     }
 
     fun cachedFileIfFreshOrUsable(hostHash: String): File? {
+        if (!isFetchEnabled()) return null
         if (!FaviconHostNormalizer.isValidHash(hostHash)) return null
         if (registry.hostForHash(hostHash) == null) return null
         return usableFileOnDisk(hostHash)
     }
 
     fun getMemoryBitmap(hostHash: String): Bitmap? {
+        if (!isFetchEnabled()) return null
         if (!FaviconHostNormalizer.isValidHash(hostHash)) return null
         if (registry.hostForHash(hostHash) == null) return null
         return memoryCache.get(hostHash)?.takeIf { !it.isRecycled }
     }
 
+    suspend fun clearCache() {
+        memoryCache.evictAll()
+        val pending = inFlight.entries.toList()
+        for ((key, deferred) in pending) {
+            inFlight.remove(key, deferred)
+            deferred.complete(null)
+        }
+        withContext(ioDispatcher) {
+            synchronized(diskLruLock) {
+                faviconsDir.deleteRecursively()
+            }
+        }
+    }
+
     suspend fun resolveFaviconFile(hostHash: String, timeoutMs: Long = DEFAULT_TIMEOUT_MS): File? {
+        if (!isFetchEnabled()) return null
         if (!FaviconHostNormalizer.isValidHash(hostHash)) return null
         val host = registry.hostForHash(hostHash) ?: return null
 
         return withContext(ioDispatcher) {
+            if (!isFetchEnabled()) return@withContext null
             fastCacheLookup(hostHash)?.let { return@withContext it.file }
 
             if (timeoutMs <= 0L) {
@@ -71,10 +90,10 @@ class StationFaviconRepository(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
-                        result = usableFileOnDisk(hostHash)
+                        result = if (isFetchEnabled()) usableFileOnDisk(hostHash) else null
                     } finally {
                         inFlight.remove(hostHash, created)
-                        created.complete(result)
+                        created.complete(if (isFetchEnabled()) result else null)
                     }
                 }
                 created
@@ -82,24 +101,30 @@ class StationFaviconRepository(
                 existing
             }
 
-            withTimeoutOrNull(timeoutMs) {
+            val resolved = withTimeoutOrNull(timeoutMs) {
                 target.await()
             } ?: usableFileOnDisk(hostHash)
+            if (isFetchEnabled()) resolved else null
         }
     }
 
     suspend fun loadFaviconBitmap(website: String): Bitmap? {
+        if (!isFetchEnabled()) return null
         val normalized = registry.normalizedHostFor(website) ?: return null
         if (registry.hostForHash(normalized.hash) == null) return null
 
         getMemoryBitmap(normalized.hash)?.let { return it }
 
         val file = resolveFaviconFile(normalized.hash) ?: return null
+        if (!isFetchEnabled()) return null
         return withContext(ioDispatcher) {
+            if (!isFetchEnabled()) return@withContext null
             getMemoryBitmap(normalized.hash)?.let { return@withContext it }
             BitmapFactory.decodeFile(file.absolutePath)?.also { decoded ->
-                memoryCache.put(normalized.hash, decoded)
-            }
+                if (isFetchEnabled()) {
+                    memoryCache.put(normalized.hash, decoded)
+                }
+            }?.takeIf { isFetchEnabled() }
         }
     }
 
@@ -130,11 +155,12 @@ class StationFaviconRepository(
 
         val now = clockMillis()
         if (renderedBytes != null) {
-            ArtworkImageProcessor.writeAtomically(pngFile, renderedBytes)
-            pngFile.setLastModified(now)
-            missFile.delete()
-            memoryCache.remove(hostHash)
             synchronized(diskLruLock) {
+                if (!isFetchEnabled()) return null
+                ArtworkImageProcessor.writeAtomically(pngFile, renderedBytes)
+                pngFile.setLastModified(now)
+                missFile.delete()
+                memoryCache.remove(hostHash)
                 ArtworkImageProcessor.enforceDiskLru(
                     dir = faviconsDir,
                     maxBytes = MAX_DISK_BYTES,
@@ -142,15 +168,19 @@ class StationFaviconRepository(
                     nowMs = now
                 )
             }
-            return pngFile.takeIf { it.isFile && it.length() > 0L }
+            return pngFile.takeIf { isFetchEnabled() && it.isFile && it.length() > 0L }
         }
 
+        if (!isFetchEnabled()) return null
         val staleFallback = usableFileOnDisk(hostHash)
         if (staleFallback != null) {
             return staleFallback
         }
 
-        writeNegativeMarker(missFile, now)
+        synchronized(diskLruLock) {
+            if (!isFetchEnabled()) return null
+            writeNegativeMarker(missFile, now)
+        }
         return null
     }
 

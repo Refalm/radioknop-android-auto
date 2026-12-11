@@ -2,6 +2,8 @@ package nl.radioknop.auto.artwork
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -9,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import nl.radioknop.auto.domain.FaviconHostNormalizer
 import nl.radioknop.auto.domain.Station
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,7 +22,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.ContinuationInterceptor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -263,6 +268,103 @@ class StationFaviconRepositoryTest {
             val file = repo.resolveFaviconFileBlocking(hash)
             assertNotNull(file)
             assertTrue(file!!.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun disabledFetchNeverCallsNetworkAndHidesCachedFiles() = runTest {
+        val dir = Files.createTempDirectory("fav_repo_privacy_1").toFile()
+        try {
+            val fetchEnabled = AtomicBoolean(true)
+            val fetchCount = AtomicInteger(0)
+            val fetcher = object : ArtworkHttpFetcher {
+                override suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? {
+                    fetchCount.incrementAndGet()
+                    return if (url.contains("google.com")) encodePng(64, 64, Color.BLUE) else null
+                }
+            }
+            val registry = FaviconHostRegistry().apply {
+                registerStations(listOf(Station("1", "Test", "", "https://s/1", "https://privacy.nl", "g")))
+            }
+            val repo = StationFaviconRepository(
+                cacheDir = dir,
+                registry = registry,
+                fetcher = fetcher,
+                isFetchEnabled = { fetchEnabled.get() }
+            )
+            val hash = FaviconHostNormalizer.hashForHost("privacy.nl")
+
+            assertNotNull(repo.loadFaviconBitmap("https://privacy.nl"))
+            assertEquals(1, fetchCount.get())
+
+            // Disable fetch -> must hide disk & memory cache and make zero network calls
+            fetchEnabled.set(false)
+            assertNull(repo.cachedFileIfFreshOrUsable(hash))
+            assertNull(repo.getMemoryBitmap(hash))
+            assertNull(repo.resolveFaviconFile(hash))
+            assertNull(repo.loadFaviconBitmap("https://privacy.nl"))
+            assertNull(repo.resolveFaviconFileBlocking(hash))
+            assertEquals(1, fetchCount.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearCacheDeletesDiskAndMemoryCacheAndDropsInFlightWrites() = runTest {
+        val dir = Files.createTempDirectory("fav_repo_privacy_2").toFile()
+        try {
+            val fetchEnabled = AtomicBoolean(true)
+            val gate = CompletableDeferred<Unit>()
+            val fetchStarted = CompletableDeferred<Unit>()
+            val fetcher = object : ArtworkHttpFetcher {
+                override suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? {
+                    if (url.contains("inflight.nl")) {
+                        fetchStarted.complete(Unit)
+                        gate.await()
+                    }
+                    return if (url.contains("google.com")) encodePng(64, 64, Color.RED) else null
+                }
+            }
+            val registry = FaviconHostRegistry().apply {
+                registerStations(
+                    listOf(
+                        Station("1", "Cached", "", "https://s/1", "https://cached.nl", "g"),
+                        Station("2", "InFlight", "", "https://s/2", "https://inflight.nl", "g")
+                    )
+                )
+            }
+            val repo = StationFaviconRepository(
+                cacheDir = dir,
+                registry = registry,
+                fetcher = fetcher,
+                ioDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                isFetchEnabled = { fetchEnabled.get() }
+            )
+            val cachedHash = FaviconHostNormalizer.hashForHost("cached.nl")
+            val inflightHash = FaviconHostNormalizer.hashForHost("inflight.nl")
+
+            val cachedFile = repo.resolveFaviconFile(cachedHash)
+            assertNotNull(cachedFile)
+            assertTrue(cachedFile!!.exists())
+            assertNotNull(repo.loadFaviconBitmap("https://cached.nl"))
+            assertNotNull(repo.getMemoryBitmap(cachedHash))
+
+            // Start an in-flight request, then disable and clear cache before it finishes
+            val inflightJob = async { repo.resolveFaviconFile(inflightHash) }
+            fetchStarted.await()
+            fetchEnabled.set(false)
+            repo.clearCache()
+            gate.complete(Unit)
+
+            assertNull(inflightJob.await())
+            assertFalse("Expected cached favicon file deleted", cachedFile.exists())
+            fetchEnabled.set(true)
+            assertNull(repo.getMemoryBitmap(cachedHash))
+            assertNull(repo.cachedFileIfFreshOrUsable(cachedHash))
+            assertNull(repo.cachedFileIfFreshOrUsable(inflightHash))
         } finally {
             dir.deleteRecursively()
         }

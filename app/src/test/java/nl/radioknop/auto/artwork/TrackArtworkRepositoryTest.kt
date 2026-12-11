@@ -3,6 +3,7 @@ package nl.radioknop.auto.artwork
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -10,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import nl.radioknop.auto.domain.TrackQueryParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,6 +23,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -343,6 +346,111 @@ class TrackArtworkRepositoryTest {
             val freshHash = repo.resolveTrackArtworkHash("Fresh Artist - Fresh Song", "Station")
             assertNotNull(freshHash)
             assertNull(repo.getCachedTrackFile(staleHash))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun disabledFetchNeverCallsNetworkAndHidesCachedTrackFiles() = runTest {
+        val dir = Files.createTempDirectory("track_repo_privacy_1").toFile()
+        try {
+            val fetchEnabled = AtomicBoolean(true)
+            val fetchCount = AtomicInteger(0)
+            val coverBytes = encodePng(400, 400, Color.MAGENTA)
+            val fetcher = object : ArtworkHttpFetcher {
+                override suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? {
+                    fetchCount.incrementAndGet()
+                    return when {
+                        url.startsWith("https://itunes.apple.com/search") ->
+                            """{"results":[{"artistName":"Daft Punk","trackName":"Get Lucky","artworkUrl100":"https://cdn.test/100x100bb.jpg"}]}""".toByteArray()
+                        url == "https://cdn.test/512x512bb.jpg" -> coverBytes
+                        else -> null
+                    }
+                }
+            }
+            val repo = TrackArtworkRepository(
+                cacheDir = dir,
+                fetcher = fetcher,
+                isFetchEnabled = { fetchEnabled.get() }
+            )
+
+            val hash = repo.resolveTrackArtworkHash("Daft Punk - Get Lucky", "NPO Radio 2")
+            assertNotNull(hash)
+            assertEquals(2, fetchCount.get())
+
+            fetchEnabled.set(false)
+            assertNull(repo.getCachedTrackFile(hash!!))
+            assertNull(repo.resolveTrackArtworkHash("Daft Punk - Get Lucky", "NPO Radio 2"))
+            assertNull(repo.resolveTrackArtworkHash("Queen - Radio Ga Ga", "NPO Radio 2"))
+            assertEquals(2, fetchCount.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearCacheDeletesDiskAndNegativeCacheAndDropsInFlightWrites() = runTest {
+        val dir = Files.createTempDirectory("track_repo_privacy_2").toFile()
+        try {
+            val fetchEnabled = AtomicBoolean(true)
+            val fetchCount = AtomicInteger(0)
+            val gate = CompletableDeferred<Unit>()
+            val fetchStarted = CompletableDeferred<Unit>()
+            var returnCoverForMissed = false
+            val coverBytes = encodePng(400, 400, Color.GREEN)
+            val fetcher = object : ArtworkHttpFetcher {
+                override suspend fun fetchBytes(url: String, maxBytes: Int, callTimeoutMs: Long): ByteArray? {
+                    fetchCount.incrementAndGet()
+                    if (url.contains("InFlight")) {
+                        fetchStarted.complete(Unit)
+                        gate.await()
+                        return """{"results":[{"artistName":"InFlight Artist","trackName":"InFlight Song","artworkUrl100":"https://cdn.test/100x100bb.jpg"}]}""".toByteArray()
+                    }
+                    return when {
+                        url.contains("Missed") && returnCoverForMissed ->
+                            """{"results":[{"artistName":"Missed Artist","trackName":"Missed Song","artworkUrl100":"https://cdn.test/100x100bb.jpg"}]}""".toByteArray()
+                        url.contains("Missed") ->
+                            """{"results":[],"data":[]}""".toByteArray()
+                        url.startsWith("https://itunes.apple.com/search") ->
+                            """{"results":[{"artistName":"Cached Artist","trackName":"Cached Song","artworkUrl100":"https://cdn.test/100x100bb.jpg"}]}""".toByteArray()
+                        url == "https://cdn.test/512x512bb.jpg" -> coverBytes
+                        else -> null
+                    }
+                }
+            }
+            val repo = TrackArtworkRepository(
+                cacheDir = dir,
+                fetcher = fetcher,
+                ioDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                isFetchEnabled = { fetchEnabled.get() }
+            )
+
+            // Populate both positive disk cache and negative memory cache
+            val cachedHash = repo.resolveTrackArtworkHash("Cached Artist - Cached Song", "Station")!!
+            val cachedFile = repo.getCachedTrackFile(cachedHash)!!
+            assertTrue(cachedFile.exists())
+            assertNull(repo.resolveTrackArtworkHash("Missed Artist - Missed Song", "Station"))
+
+            // Start in-flight lookup, then disable & clearCache before it completes
+            val inflightJob = async { repo.resolveTrackArtworkHash("InFlight Artist - InFlight Song", "Station") }
+            fetchStarted.await()
+            fetchEnabled.set(false)
+            repo.clearCache()
+            gate.complete(Unit)
+
+            assertNull(inflightJob.await())
+            assertFalse("Expected cached track file deleted", cachedFile.exists())
+
+            // Re-enable: cached file must be gone, in-flight must not have written, negative cache must be cleared
+            fetchEnabled.set(true)
+            assertNull(repo.getCachedTrackFile(cachedHash))
+            val inflightHash = TrackQueryParser.parse("InFlight Artist - InFlight Song")!!.cacheHash
+            assertNull(repo.getCachedTrackFile(inflightHash))
+
+            returnCoverForMissed = true
+            val retriedHash = repo.resolveTrackArtworkHash("Missed Artist - Missed Song", "Station")
+            assertNotNull("Expected negative cache cleared so previously missed track retries", retriedHash)
         } finally {
             dir.deleteRecursively()
         }

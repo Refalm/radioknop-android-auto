@@ -50,6 +50,14 @@ private object CoverBitmapMemoryCache {
             cache.put(key, bitmap)
         }
     }
+
+    fun clear() {
+        cache.evictAll()
+    }
+}
+
+fun clearCoverBitmapMemoryCache() {
+    CoverBitmapMemoryCache.clear()
 }
 
 internal fun isTrackArtworkUri(uri: Uri?): Boolean {

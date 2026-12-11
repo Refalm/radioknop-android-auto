@@ -26,7 +26,8 @@ class TrackArtworkRepository(
     cacheDir: File,
     private val fetcher: ArtworkHttpFetcher,
     private val clockMillis: () -> Long = System::currentTimeMillis,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val isFetchEnabled: () -> Boolean = { true }
 ) {
 
     private val tracksDir = File(cacheDir, TRACKS_SUBDIR)
@@ -48,9 +49,26 @@ class TrackArtworkRepository(
      * Disk-only lookup for [ArtworkContentProvider]. Never touches the network.
      */
     fun getCachedTrackFile(trackHash: String): File? {
+        if (!isFetchEnabled()) return null
         if (!FaviconHostNormalizer.isValidHash(trackHash)) return null
         val file = trackFile(trackHash)
         return file.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    suspend fun clearCache() {
+        val pending = inFlight.entries.toList()
+        for ((key, deferred) in pending) {
+            inFlight.remove(key, deferred)
+            deferred.complete(null)
+        }
+        synchronized(negativeCacheLock) {
+            negativeCache.clear()
+        }
+        withContext(ioDispatcher) {
+            synchronized(diskLruLock) {
+                tracksDir.deleteRecursively()
+            }
+        }
     }
 
     /**
@@ -58,9 +76,11 @@ class TrackArtworkRepository(
      * deduplicates concurrent lookups by `cacheHash`, and resolves cover artwork via iTunes -> Deezer.
      */
     suspend fun resolveTrackArtworkHash(rawTitle: String?, stationName: String?): String? {
+        if (!isFetchEnabled()) return null
         val query = TrackQueryParser.parse(rawTitle, stationName) ?: return null
 
         return withContext(ioDispatcher) {
+            if (!isFetchEnabled()) return@withContext null
             fastLookup(query.cacheHash)?.let { return@withContext it.hash }
 
             val created = CompletableDeferred<String?>()
@@ -76,7 +96,7 @@ class TrackArtworkRepository(
                         result = null
                     } finally {
                         inFlight.remove(query.cacheHash, created)
-                        created.complete(result)
+                        created.complete(if (isFetchEnabled()) result else null)
                     }
                 }
                 created
@@ -84,11 +104,12 @@ class TrackArtworkRepository(
                 existing
             }
 
-            target.await()
+            target.await().takeIf { isFetchEnabled() }
         }
     }
 
     private suspend fun fetchAndStoreTrackArtwork(query: TrackQuery): String? {
+        if (!isFetchEnabled()) return null
         fastLookup(query.cacheHash)?.let { return it.hash }
 
         val encodedTerm = URLEncoder.encode(query.searchTerm, Charsets.UTF_8.name())
@@ -99,6 +120,7 @@ class TrackArtworkRepository(
             ?: lookupArtworkUrl(deezerUrl, query, TrackArtworkMatcher::findDeezerArtworkUrl)
             ?: return recordNegativeAndNull(query.cacheHash)
 
+        if (!isFetchEnabled()) return null
         val imageBytes = fetcher.fetchBytes(artworkUrl, MAX_IMAGE_BYTES, CALL_TIMEOUT_MS)
             ?: return recordNegativeAndNull(query.cacheHash)
 
@@ -108,6 +130,7 @@ class TrackArtworkRepository(
         val targetFile = trackFile(query.cacheHash)
         val now = clockMillis()
         synchronized(diskLruLock) {
+            if (!isFetchEnabled()) return null
             ArtworkImageProcessor.writeAtomically(targetFile, resizedBytes)
             targetFile.setLastModified(now)
             ArtworkImageProcessor.enforceDiskLru(
@@ -120,7 +143,7 @@ class TrackArtworkRepository(
         synchronized(negativeCacheLock) {
             negativeCache.remove(query.cacheHash)
         }
-        return if (targetFile.isFile && targetFile.length() > 0L) query.cacheHash else null
+        return if (isFetchEnabled() && targetFile.isFile && targetFile.length() > 0L) query.cacheHash else null
     }
 
     private suspend fun lookupArtworkUrl(
@@ -128,6 +151,7 @@ class TrackArtworkRepository(
         query: TrackQuery,
         matcher: (String, TrackQuery) -> String?
     ): String? {
+        if (!isFetchEnabled()) return null
         val jsonBytes = fetcher.fetchBytes(searchUrl, MAX_JSON_BYTES, CALL_TIMEOUT_MS) ?: return null
         return matcher(jsonBytes.toString(Charsets.UTF_8), query)
     }
@@ -159,6 +183,7 @@ class TrackArtworkRepository(
         }
 
     private fun recordNegativeAndNull(cacheHash: String): String? {
+        if (!isFetchEnabled()) return null
         synchronized(negativeCacheLock) {
             negativeCache[cacheHash] = true
         }
