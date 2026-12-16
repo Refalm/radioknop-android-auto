@@ -52,7 +52,7 @@ android {
     defaultConfig {
         applicationId = "nl.radioknop.auto"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
 
