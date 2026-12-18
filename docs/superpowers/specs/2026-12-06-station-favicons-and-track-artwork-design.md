@@ -157,7 +157,7 @@ De track-artwork-lookup draait op de achtergrond in `RadioknopMediaLibraryServic
 
 ## 5. `ArtworkContentProvider`, beveiliging en netwerkgedrag
 
-Omdat `ArtworkContentProvider` in [AndroidManifest.xml](file:///home/niek/Ontwikkeling/radioknop-android-auto/app/src/main/AndroidManifest.xml#L39-L44) `android:exported="true"` heeft (vereist voor Android Auto), gelden strikte beveiligingsregels:
+Omdat `ArtworkContentProvider` in [AndroidManifest.xml](../../../app/src/main/AndroidManifest.xml) `android:exported="true"` heeft (vereist voor Android Auto), gelden strikte beveiligingsregels:
 
 ### URI-structuur
 
@@ -185,7 +185,7 @@ Elke andere URI of schrijfpoging (`mode != "r"`) wordt geweigerd met `FileNotFou
 
 ## 6. Privacybeleid (`PRIVACY.md`)
 
-[PRIVACY.md](file:///home/niek/Ontwikkeling/radioknop-android-auto/PRIVACY.md) wordt bijgewerkt zodat het volledig transparant en Play Store-conform blijft:
+[PRIVACY.md](../../../PRIVACY.md) wordt bijgewerkt zodat het volledig transparant en Play Store-conform blijft:
 
 - Onder **Local Storage on Your Device:** vermelden dat gedownloade zender-favicons en albumhoezen tijdelijk in de lokale app-cache op het apparaat worden opgeslagen (en verwijderd worden bij cache wissen of de-installeren).
 - Onder **Network Connections:** vermelden dat de app over HTTPS verbinding maakt met:
