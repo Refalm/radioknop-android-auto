@@ -1066,6 +1066,7 @@ private fun AboutAppBottomSheet(
     val copiedMessage = stringResource(R.string.copied_to_clipboard)
     val websiteLabel = stringResource(R.string.station_info_website_label)
     val telegramLabel = stringResource(R.string.about_telegram_label)
+    val githubLabel = stringResource(R.string.about_github_label)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1173,6 +1174,41 @@ private fun AboutAppBottomSheet(
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
                             contentDescription = stringResource(R.string.action_copy_telegram),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            )
+
+            StationInfoCard(
+                label = githubLabel,
+                value = RADIOKNOP_GITHUB_URL,
+                isLink = true,
+                onValueClick = { openWebsiteInBrowser(context, RADIOKNOP_GITHUB_URL) },
+                onValueClickLabel = stringResource(R.string.action_open_github),
+                actions = {
+                    IconButton(
+                        onClick = { openWebsiteInBrowser(context, RADIOKNOP_GITHUB_URL) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = stringResource(R.string.action_open_github),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            copyToClipboard(
+                                context = context,
+                                label = githubLabel,
+                                text = RADIOKNOP_GITHUB_URL,
+                                copiedMessage = copiedMessage
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_github),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }

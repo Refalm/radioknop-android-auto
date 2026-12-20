@@ -35,6 +35,9 @@
     <string name="about_telegram_label">Telegram channel</string>
     <string name="action_open_telegram">Open Telegram channel</string>
     <string name="action_copy_telegram">Copy Telegram link</string>
+    <string name="about_github_label">Source code (GitHub)</string>
+    <string name="action_open_github">Open GitHub repository</string>
+    <string name="action_copy_github">Copy GitHub link</string>
     <string name="settings_action">Settings</string>
     <string name="settings_title">Settings</string>
     <string name="settings_autoplay_title">Autoplay on open</string>

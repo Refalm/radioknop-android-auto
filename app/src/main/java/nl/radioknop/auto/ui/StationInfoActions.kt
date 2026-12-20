@@ -14,6 +14,7 @@ import java.util.Locale
 
 internal const val RADIOKNOP_WEBSITE_URL = "https://www.radioknop.nl"
 internal const val RADIOKNOP_TELEGRAM_URL = "https://t.me/radioknop"
+internal const val RADIOKNOP_GITHUB_URL = "https://github.com/Refalm/radioknop-android-auto"
 
 private val NON_HTTP_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 

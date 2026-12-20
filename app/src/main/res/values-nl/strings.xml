@@ -35,6 +35,9 @@
     <string name="about_telegram_label">Telegram-kanaal</string>
     <string name="action_open_telegram">Telegram-kanaal openen</string>
     <string name="action_copy_telegram">Telegram-link kopiëren</string>
+    <string name="about_github_label">Broncode (GitHub)</string>
+    <string name="action_open_github">GitHub-repository openen</string>
+    <string name="action_copy_github">GitHub-link kopiëren</string>
     <string name="settings_action">Instellingen</string>
     <string name="settings_title">Instellingen</string>
     <string name="settings_autoplay_title">Automatisch afspelen bij openen</string>

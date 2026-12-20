@@ -126,5 +126,10 @@ class StationInfoActionsTest {
         val telegramIntent = shadowOf(app).nextStartedActivity
         assertEquals(Uri.parse("https://t.me/radioknop"), telegramIntent?.data)
         assertTrue(telegramIntent?.hasCategory(Intent.CATEGORY_BROWSABLE) == true)
+
+        assertTrue(openWebsiteInBrowser(context, RADIOKNOP_GITHUB_URL))
+        val githubIntent = shadowOf(app).nextStartedActivity
+        assertEquals(Uri.parse("https://github.com/Refalm/radioknop-android-auto"), githubIntent?.data)
+        assertTrue(githubIntent?.hasCategory(Intent.CATEGORY_BROWSABLE) == true)
     }
 }
