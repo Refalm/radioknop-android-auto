@@ -943,11 +943,14 @@ private fun StationInfoBottomSheet(
             }
 
             val liveTitle = playback.liveTrackTitle?.takeIf { it.isNotBlank() }
-            val titleDisplayText = liveTitle ?: when {
-                playback.isConnecting -> stringResource(R.string.status_connecting)
-                playback.isPlaying -> stringResource(R.string.status_playing)
-                else -> stringResource(R.string.status_stopped)
-            }
+            val fallbackStatus = stringResource(
+                when {
+                    playback.isConnecting -> R.string.status_connecting
+                    playback.isPlaying -> R.string.status_playing
+                    else -> R.string.status_stopped
+                }
+            )
+            val titleDisplayText = liveTitle ?: fallbackStatus
             StationInfoCard(
                 label = titleLabel,
                 value = titleDisplayText,
