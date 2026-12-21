@@ -106,6 +106,7 @@ class GenerateS3IndexTest(unittest.TestCase):
         # Other folders and root files also appear in the single root index
         self.assertIn('href="docs/handleiding.pdf"', html_out)
         self.assertIn('href="changelog.txt"', html_out)
+        self.assertIn('href="https://github.com/radioknop/radioknop-android-auto"', html_out)
 
     def test_render_escapes_html_and_url_encodes_special_characters(self):
         entries = [

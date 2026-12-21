@@ -42,3 +42,10 @@ keystore.properties
 
 # Superpowers scratch
 .superpowers/
+
+# pycache
+__pycache__/
+.env
+
+# Store assets
+store-assets/**

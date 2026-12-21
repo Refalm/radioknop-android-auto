@@ -474,7 +474,7 @@ def render_index_html(
         "    <footer>\n"
         f"      <span>Bijgewerkt: {updated_label}</span>\n"
         '      <span><a href="https://www.radioknop.nl">radioknop.nl</a> · '
-        '<a href="https://github.com/Refalm/radioknop-android-auto">GitHub</a></span>\n'
+        '<a href="https://github.com/radioknop/radioknop-android-auto">GitHub</a></span>\n'
         "    </footer>\n"
         "  </main>\n"
         "</body>\n"
