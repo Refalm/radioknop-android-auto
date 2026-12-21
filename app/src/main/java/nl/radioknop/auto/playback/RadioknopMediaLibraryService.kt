@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -346,6 +347,10 @@ class RadioknopLibraryCallback(
 @OptIn(UnstableApi::class)
 class RadioknopMediaLibraryService : MediaLibraryService() {
 
+    private companion object {
+        private const val TAG = "RadioknopMediaService"
+    }
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recentSkipStepper = RecentSkipStepper()
 
@@ -669,9 +674,11 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
                 }
             }
         }
-        runCatching {
+        try {
             connectivityManager.registerDefaultNetworkCallback(callback)
             networkCallback = callback
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to register network reconnect callback", e)
         }
     }
 
@@ -679,8 +686,10 @@ class RadioknopMediaLibraryService : MediaLibraryService() {
         val callback = networkCallback ?: return
         networkCallback = null
         val connectivityManager = getSystemService(ConnectivityManager::class.java) ?: return
-        runCatching {
+        try {
             connectivityManager.unregisterNetworkCallback(callback)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to unregister network reconnect callback", e)
         }
     }
 
