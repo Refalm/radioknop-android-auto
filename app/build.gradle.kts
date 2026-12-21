@@ -47,7 +47,11 @@ val hasReleaseSigning: Boolean = !releaseKeystorePath.isNullOrBlank() &&
 
 android {
     namespace = "nl.radioknop.auto"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "nl.radioknop.auto"
